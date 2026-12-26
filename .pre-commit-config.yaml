@@ -1,0 +1,56 @@
+# Local checks before a commit or a push leaves the machine.
+#
+# Install once:             brew install pre-commit shellcheck && pre-commit install
+# Run the commit checks:    pre-commit run --all-files
+# Run the push checks:      pre-commit run --all-files --hook-stage pre-push
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
+repos:
+  # Housekeeping. The two fixers rewrite the file and stop the commit;
+  # `git add` the fix and commit again. Some of these hooks would also run before a push unless
+  # told otherwise, hence the explicit stages.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+        stages: [pre-commit]
+      - id: end-of-file-fixer
+        stages: [pre-commit]
+      - id: check-yaml
+        stages: [pre-commit]
+      - id: check-merge-conflict
+        stages: [pre-commit]
+      - id: check-added-large-files
+        args: [--maxkb=2048]
+        stages: [pre-commit]
+      - id: detect-private-key
+        stages: [pre-commit]
+
+  - repo: local
+    hooks:
+      # ---- Before a commit ----
+
+      - id: swift-format
+        name: swift format (scripts/lint.sh)
+        entry: scripts/lint.sh
+        language: system
+        files: (\.swift$|^\.swift-format$|^scripts/lint\.sh$)
+        pass_filenames: false
+
+      - id: shellcheck
+        name: shellcheck
+        entry: shellcheck
+        language: system
+        files: ^scripts/[^/]+\.sh$
+
+      # ---- Before a push ----
+
+      - id: swift-build-and-test
+        name: swift build (warnings as errors) and scripts/test.sh
+        entry: bash -c 'swift build -Xswiftc -warnings-as-errors && scripts/test.sh'
+        language: system
+        files: ^(Sources/|Tests/|Package\.swift$|scripts/test\.sh$)
+        pass_filenames: false
+        stages: [pre-push]

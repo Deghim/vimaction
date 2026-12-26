@@ -1,0 +1,11 @@
+.build/
+build/
+.swiftpm/
+*.xcodeproj
+xcuserdata/
+DerivedData/
+.DS_Store
+# Exported signing keys must never be committed.
+*private-key*
+*.pem
+*.p12
