@@ -2,7 +2,7 @@
 
 import AppKit
 import ApplicationServices
-import KeyfariCore
+import VimactionCore
 
 /// A window on screen that does not have the keyboard focus.
 public struct BackgroundWindow: Sendable, Equatable {

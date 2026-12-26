@@ -79,7 +79,7 @@ enum AXDecode {
             .map { AXElement(unsafeDowncast($0, to: AXUIElement.self)) }
     }
 
-    /// Joins the textual attributes into the text that search mode matches against.
+    /// Joins the textual attributes into the text that identifies an element.
     static func searchText(_ values: [CFTypeRef?]) -> String {
         values
             .compactMap { $0 as? String }

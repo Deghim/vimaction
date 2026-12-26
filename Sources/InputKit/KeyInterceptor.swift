@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import CoreGraphics
-import KeyfariCore
+import VimactionCore
 
 /// Swallows the keyboard while a mode is active and reports each key press.
 @MainActor
 public final class KeyInterceptor {
     private var tap: EventTap?
     private var onKeyDown: (@MainActor (KeyStroke) -> Void)?
-    private var onKeyUp: (@MainActor (UInt16) -> Void)?
     /// Keys whose key-down was swallowed and whose key-up is still to come.
     private var heldKeys = Set<UInt16>()
     private var isDraining = false
@@ -20,12 +19,8 @@ public final class KeyInterceptor {
 
     /// Starts swallowing keys. Returns false when the event tap could not be installed.
     @discardableResult
-    public func start(
-        onKeyDown: @escaping @MainActor (KeyStroke) -> Void,
-        onKeyUp: (@MainActor (UInt16) -> Void)? = nil
-    ) -> Bool {
+    public func start(onKeyDown: @escaping @MainActor (KeyStroke) -> Void) -> Bool {
         self.onKeyDown = onKeyDown
-        self.onKeyUp = onKeyUp
         isDraining = false
         swallowOnly = nil
         if tap == nil {
@@ -40,7 +35,6 @@ public final class KeyInterceptor {
     /// so the target application never sees a key-up without its key-down.
     public func stop() {
         onKeyDown = nil
-        onKeyUp = nil
         swallowOnly = nil
         if heldKeys.isEmpty {
             tap?.stop()
@@ -57,7 +51,6 @@ public final class KeyInterceptor {
         if type == .keyUp {
             // A key that was already down before the mode started belongs to the application.
             guard heldKeys.remove(keyCode) != nil else { return false }
-            onKeyUp?(keyCode)
             if isDraining, heldKeys.isEmpty {
                 isDraining = false
                 tap?.stop()

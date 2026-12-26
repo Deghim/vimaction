@@ -2,7 +2,8 @@
 
 import AppKit
 import ApplicationServices
-import KeyfariCore
+import VimactionCore
+import os
 
 public protocol ElementQuerying: Sendable {
     /// Collects every element that should get a label.
@@ -34,31 +35,33 @@ public struct AXElementQuery: ElementQuerying {
         // the previous scan is used right away, and a new scan refreshes it for next time.
         var extras = Self.extrasCache.value
         let pids = [pid] + otherPIDs
-        Self.extrasCache.refreshIfIdle { Self.menuBarExtras(pids: pids) }
+        Self.extrasCache.refreshIfIdle { Self.timed("extrasScan") { Self.menuBarExtras(pids: pids) } }
 
         let application = AXElement.application(pid: pid)
         application.setMessagingTimeout(seconds: messagingTimeout)
         AppAccessibilityActivator.prepare(application: application, pid: pid, bundleURL: bundleURL, enhanced: usesEnhancedInterface)
 
-        var elements = Self.menuBarItems(of: application)
-
-        if let window = try? application.focusedWindow() {
+        var elements = Self.timed("menuBar") { Self.menuBarItems(of: application) }
+        elements += try Self.timed("focusedWindow") { () throws -> [ElementSnapshot] in
+            guard let window = try? application.focusedWindow() else { return [] }
             let traversal = TreeTraversal(budget: nodeBudget)
-            if let root = try traversal.visit(window, clip: nil) {
-                elements.append(contentsOf: traversal.hintableSnapshots(root: root, source: .window))
-            }
+            guard let root = try traversal.visit(window, clip: nil) else { return [] }
+            return traversal.hintableSnapshots(root: root, source: .window)
         }
-        elements.append(contentsOf: try Self.notificationElements())
+        elements += try Self.timed("notifications") { try Self.notificationElements() }
         if includesDock {
-            elements.append(contentsOf: Self.dockItems())
+            elements += Self.timed("dock") { Self.dockItems() }
         }
 
         // Only the first activation has nothing cached and waits, up to the deadline.
+        let waitStarted = ContinuousClock.now
         while extras == nil, ContinuousClock.now - start < extrasDeadline {
             try await Task.sleep(for: .milliseconds(10))
             extras = Self.extrasCache.value
         }
-        elements.append(contentsOf: extras ?? [])
+        let waited = (ContinuousClock.now - waitStarted).description
+        Self.latency.notice("extras: \(extras?.count ?? 0) elements, waited \(waited, privacy: .public)")
+        elements += extras ?? []
         return elements
     }
 
@@ -69,6 +72,17 @@ public struct AXElementQuery: ElementQuerying {
         guard let window = try? application.focusedWindow() else { return nil }
         let values = window.values(of: [kAXPositionAttribute, kAXSizeAttribute])
         return AXDecode.frame(position: values[0], size: values[1])
+    }
+
+    private static let latency = Logger(subsystem: "io.github.deghim.vimaction", category: "latency")
+
+    /// Logs how long one source took and how many elements it gave.
+    private static func timed(_ source: String, _ work: () throws -> [ElementSnapshot]) rethrows -> [ElementSnapshot] {
+        let started = ContinuousClock.now
+        let found = try work()
+        let elapsed = (ContinuousClock.now - started).description
+        latency.notice("\(source, privacy: .public): \(found.count) elements in \(elapsed, privacy: .public)")
+        return found
     }
 
     // MARK: Menu bar

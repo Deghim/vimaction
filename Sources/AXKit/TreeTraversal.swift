@@ -4,7 +4,7 @@
 // (https://github.com/nchudleigh/vimac), Copyright © 2020 Dexter Leng, licensed under GPL-3.0.
 
 import ApplicationServices
-import KeyfariCore
+import VimactionCore
 
 /// Walks the accessibility tree below one root and records every visible node.
 final class TreeTraversal {

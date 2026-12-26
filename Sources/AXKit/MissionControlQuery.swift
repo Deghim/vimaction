@@ -2,7 +2,7 @@
 
 import AppKit
 import ApplicationServices
-import KeyfariCore
+import VimactionCore
 
 /// A window or a desktop shown in Mission Control.
 public struct MissionControlTarget: Sendable, Equatable {

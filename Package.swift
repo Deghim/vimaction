@@ -4,34 +4,27 @@
 import PackageDescription
 
 let package = Package(
-    name: "Keyfari",
+    name: "vimaction",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "Keyfari", targets: ["KeyfariApp"])
-    ],
-    dependencies: [
-        // In-app updates. The only third-party dependency; it ships as a prebuilt framework.
-        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1")
+        .executable(name: "vimaction", targets: ["VimactionApp"])
     ],
     targets: [
         // Pure logic. Depends on Foundation only so it can be tested without any permission.
-        .target(name: "KeyfariCore"),
+        .target(name: "VimactionCore"),
         // Accessibility (AXUIElement) access.
-        .target(name: "AXKit", dependencies: ["KeyfariCore"]),
-        // Event taps, activators, synthesized mouse and scroll events.
-        .target(name: "InputKit", dependencies: ["KeyfariCore"]),
-        // Transparent per-screen panels that draw hints and borders.
-        .target(name: "OverlayKit", dependencies: ["KeyfariCore"]),
+        .target(name: "AXKit", dependencies: ["VimactionCore"]),
+        // Event taps, hot keys and synthesized mouse and key events.
+        .target(name: "InputKit", dependencies: ["VimactionCore"]),
+        // Transparent per-screen panels that draw hints.
+        .target(name: "OverlayKit", dependencies: ["VimactionCore"]),
         // On-device recognition of text that the accessibility tree does not expose.
         .target(name: "ScreenVision"),
         .executableTarget(
-            name: "KeyfariApp",
-            dependencies: [
-                "KeyfariCore", "AXKit", "InputKit", "OverlayKit", "ScreenVision",
-                .product(name: "Sparkle", package: "Sparkle"),
-            ]
+            name: "VimactionApp",
+            dependencies: ["VimactionCore", "AXKit", "InputKit", "OverlayKit", "ScreenVision"]
         ),
-        .testTarget(name: "KeyfariCoreTests", dependencies: ["KeyfariCore"]),
+        .testTarget(name: "VimactionCoreTests", dependencies: ["VimactionCore"]),
     ],
     swiftLanguageModes: [.v6]
 )

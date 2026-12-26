@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import Carbon.HIToolbox
-import KeyfariCore
+import VimactionCore
 
 /// System-wide keyboard shortcuts registered through the Carbon hot key API.
 @MainActor
@@ -24,7 +24,7 @@ public final class GlobalHotkeys {
         let status = RegisterEventHotKey(
             UInt32(keyCode),
             Self.carbonFlags(modifiers),
-            EventHotKeyID(signature: 0x4B46_5249 /* 'KFRI' */, id: id),
+            EventHotKeyID(signature: 0x5649_4D41 /* 'VIMA' */, id: id),
             GetEventDispatcherTarget(),
             0,
             &reference
@@ -33,12 +33,6 @@ public final class GlobalHotkeys {
         references.append(reference)
         handlers[id] = handler
         return true
-    }
-
-    public func unregisterAll() {
-        references.forEach { UnregisterEventHotKey($0) }
-        references.removeAll()
-        handlers.removeAll()
     }
 
     private func installEventHandlerIfNeeded() {

@@ -9,16 +9,23 @@ import Vision
 public struct TextRegion: Sendable, Equatable {
     public let text: String
     public let frame: CGRect
-
-    public init(text: String, frame: CGRect) {
-        self.text = text
-        self.frame = frame
-    }
 }
 
 /// Finds text in a window by looking at its pixels. Everything runs on the device,
 /// and the screenshot only ever exists in memory.
 public enum ScreenTextDetector {
+    /// The most pixels one capture may hold, which bounds the memory of a scan.
+    private static let maximumPixels: CGFloat = 2560 * 1440
+    private static let queue = ScanQueue()
+
+    /// Spanish and English, as far as the fast level supports them on this system.
+    private static let languages: [String] = {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .fast
+        let supported = (try? request.supportedRecognitionLanguages()) ?? []
+        return ["es-ES", "en-US"].filter(supported.contains)
+    }()
+
     /// Whether this process may capture the screen.
     public static var hasPermission: Bool {
         CGPreflightScreenCaptureAccess()
@@ -30,10 +37,8 @@ public enum ScreenTextDetector {
         CGRequestScreenCaptureAccess()
     }
 
-    /// Loads the recognition models and the capture service ahead of the first real request.
-    ///
-    /// A fresh process spends several seconds on that, which is far longer than anyone keeps
-    /// hint mode open, so without this the first activations show no detected text at all.
+    /// Loads the recognition model and the capture service ahead of the first real request,
+    /// which would otherwise take far longer than anyone keeps hint mode open.
     public static func warmUp() async {
         if let sample = sampleImage() {
             _ = try? VNImageRequestHandler(cgImage: sample, options: [:]).perform([makeRequest()])
@@ -43,74 +48,36 @@ public enum ScreenTextDetector {
         }
     }
 
-    /// What was found in one screenshot of a window.
-    public struct Scan: Sendable {
-        public let text: [TextRegion]
-        /// Bounding boxes of the outlines of shapes, in accessibility coordinates. Empty unless asked for.
-        public let outlines: [CGRect]
-    }
-
+    /// Recognises the text in the window of `pid` whose frame is `windowFrame`. Scans run one
+    /// at a time. Returns nothing when that window cannot be found.
     public static func textRegions(pid: pid_t, windowFrame: CGRect) async throws -> [TextRegion] {
-        try await scan(pid: pid, windowFrame: windowFrame, includesOutlines: false).text
+        try await queue.run { try await scan(pid: pid, windowFrame: windowFrame) }
     }
 
-    /// Recognises the text in the window of `pid` whose frame is `windowFrame` and, when asked,
-    /// traces the outlines of the shapes in it. Returns nothing when that window cannot be found.
-    public static func scan(pid: pid_t, windowFrame: CGRect, includesOutlines: Bool) async throws -> Scan {
+    private static func scan(pid: pid_t, windowFrame: CGRect) async throws -> [TextRegion] {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         try Task.checkCancellation()
         guard
             let window = content.windows.first(where: {
                 $0.owningApplication?.processID == pid && isSame($0.frame, windowFrame)
             })
-        else { return Scan(text: [], outlines: []) }
+        else { return [] }
 
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let scale = CGFloat(filter.pointPixelScale)
+        let width = window.frame.width * scale
+        let height = window.frame.height * scale
+        // Shrinks both sides alike when the window has more pixels than the cap.
+        let shrink = min(1, (maximumPixels / max(width * height, 1)).squareRoot())
         let configuration = SCStreamConfiguration()
-        configuration.width = Int(window.frame.width * scale)
-        configuration.height = Int(window.frame.height * scale)
+        configuration.width = Int(width * shrink)
+        configuration.height = Int(height * shrink)
         configuration.showsCursor = false
         // Without this the image is padded by the window shadow and no longer maps onto the frame.
         configuration.ignoreShadowsSingleWindow = true
 
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-        let text = try await recognize(image, windowFrame: window.frame)
-        let outlines = includesOutlines ? try outlines(in: image, windowFrame: window.frame) : []
-        return Scan(text: text, outlines: outlines)
-    }
-
-    /// Traces the shapes in the image and returns the box around each.
-    ///
-    /// Both dark shapes on light ground and light shapes on dark ground are traced, since a
-    /// window can hold either. Boxes much larger than an icon are left out here already,
-    /// which keeps the list short.
-    static func outlines(in image: CGImage, windowFrame: CGRect) throws -> [CGRect] {
-        let largestUseful: CGFloat = 64
-        // Split at mid grey, a coloured icon of middle brightness, such as WeChat's green one on
-        // a light sidebar, counts as light and is lost. A pivot taken from the image's own
-        // brightness separates it from the lighter ground, so dark-on-light is traced with both.
-        let passes: [(darkOnLight: Bool, pivot: NSNumber?)] = [(true, 0.5), (false, 0.5), (true, nil)]
-        var result: [CGRect] = []
-        for pass in passes {
-            try Task.checkCancellation()
-            let request = VNDetectContoursRequest()
-            request.contrastAdjustment = 1.5
-            request.contrastPivot = pass.pivot
-            request.detectsDarkOnLight = pass.darkOnLight
-            // The default shrinks the image so far that small icons blur into nothing.
-            request.maximumImageDimension = 2048
-            try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-            guard let observation = request.results?.first else { continue }
-            for contour in observation.topLevelContours {
-                let box = frame(of: contour.normalizedPath.boundingBox, in: windowFrame)
-                // Hairlines of one point are kept: the three bars of a menu icon are each that thin.
-                if box.width <= largestUseful, box.height <= largestUseful, max(box.width, box.height) >= 2, min(box.width, box.height) >= 1 {
-                    result.append(box)
-                }
-            }
-        }
-        return result
+        return try await recognize(image, windowFrame: window.frame)
     }
 
     /// Screen coordinates from the two APIs can differ by a fraction of a point.
@@ -121,13 +88,13 @@ public enum ScreenTextDetector {
 
     private static func makeRequest() -> VNRecognizeTextRequest {
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["zh-Hans", "en-US"]
+        request.recognitionLevel = .fast
+        if !languages.isEmpty { request.recognitionLanguages = languages }
         request.usesLanguageCorrection = false
         return request
     }
 
-    /// A small image with a few Latin and Chinese characters, enough to make Vision load its models.
+    /// A small image with a few words, enough to make Vision load its model.
     private static func sampleImage() -> CGImage? {
         guard
             let context = CGContext(
@@ -138,9 +105,9 @@ public enum ScreenTextDetector {
         context.setFillColor(gray: 1, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: 320, height: 64))
 
-        let font = CTFontCreateWithName("PingFang SC" as CFString, 30, nil)
+        let font = CTFontCreateWithName("Helvetica" as CFString, 30, nil)
         let attributes = [kCTFontAttributeName: font] as CFDictionary
-        guard let text = CFAttributedStringCreate(nil, "Keyfari 键盘导航" as CFString, attributes) else { return nil }
+        guard let text = CFAttributedStringCreate(nil, "vimaction Archivo" as CFString, attributes) else { return nil }
         context.textPosition = CGPoint(x: 12, y: 20)
         CTLineDraw(CTLineCreateWithAttributedString(text), context)
         return context.makeImage()
@@ -151,7 +118,10 @@ public enum ScreenTextDetector {
         nonisolated(unsafe) let request = makeRequest()
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
-            try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+            // Frees Vision's temporary buffers as soon as the request is done.
+            try autoreleasepool {
+                try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+            }
         } onCancel: {
             // Leaving the mode stops recognition, so abandoned requests do not pile up and slow the next one.
             request.cancel()
@@ -168,12 +138,32 @@ public enum ScreenTextDetector {
     }
 
     /// Vision reports boxes in unit coordinates with the origin at the bottom-left of the image.
-    static func frame(of box: CGRect, in windowFrame: CGRect) -> CGRect {
+    private static func frame(of box: CGRect, in windowFrame: CGRect) -> CGRect {
         CGRect(
             x: windowFrame.minX + box.minX * windowFrame.width,
             y: windowFrame.minY + (1 - box.maxY) * windowFrame.height,
             width: box.width * windowFrame.width,
             height: box.height * windowFrame.height
         )
+    }
+}
+
+/// Runs scans one after another, so two captures are never held in memory at once.
+private actor ScanQueue {
+    private var last: Task<Void, Never>?
+
+    func run<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        let previous = last
+        let task = Task {
+            await previous?.value
+            try Task.checkCancellation()
+            return try await work()
+        }
+        last = Task { _ = try? await task.value }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 }
