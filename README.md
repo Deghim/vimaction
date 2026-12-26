@@ -2,7 +2,7 @@
 
 App nativa de macOS para hacer clic en cualquier elemento visible escribiendo las letras de su etiqueta.
 
-**Versión modificada de [Keyfari](https://github.com/hodgekou/keyfari)** (26 de diciembre de 2026). Keyfari es obra de hodgekou y colaboradores, y deriva en parte de [Vimac](https://github.com/nchudleigh/vimac), Copyright © 2019–2021 Dexter Leng. Se distribuye bajo la [licencia GPL-3.0](LICENSE).
+Versión modificada de [Keyfari](https://github.com/hodgekou/keyfari), de hodgekou (diciembre de 2026). [Licencia GPL-3.0](LICENSE).
 
 ## Uso
 
