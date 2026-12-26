@@ -62,6 +62,12 @@ public struct ElementSnapshot: Sendable, Equatable {
         }
         return CGPoint(x: clippedFrame.midX, y: clippedFrame.midY)
     }
+
+    /// The items of open menus accept an accessibility press and then do nothing, so they
+    /// are clicked with the mouse.
+    public var clicksWithMouse: Bool {
+        source == .menu || role == "AXMenuItem"
+    }
 }
 
 public enum Hintability {

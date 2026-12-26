@@ -163,7 +163,7 @@ final class ModeCoordinator {
         watchdog?.cancel()
         watchdog = nil
         // After the activation, so that it costs the labels nothing.
-        Task.detached(priority: .utility) { await ScreenTextDetector.refreshWindowList() }
+        Task.detached(priority: .utility) { await ScreenTextDetector.refreshWindowListIfStale() }
     }
 
     /// The one way a mode is closed from outside.

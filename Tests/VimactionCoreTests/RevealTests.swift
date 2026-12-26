@@ -42,4 +42,19 @@ import Testing
         let elements = [element(.window, x: 0), element(.vision, x: 10), element(.menu, x: 0), element(.vision, x: 500)]
         #expect(VisionMerge.unique(elements) == [0, 3])
     }
+
+    @Test func textBetweenTheItemsOfAMenuIsHiddenByIt() {
+        func element(_ source: ElementSource, y: CGFloat, height: CGFloat) -> ElementSnapshot {
+            ElementSnapshot(role: "AXMenuItem", frame: CGRect(x: 0, y: y, width: 200, height: height), source: source)
+        }
+        // Two items with a separator between them, and text of the window behind that gap.
+        let elements = [element(.menu, y: 0, height: 20), element(.menu, y: 40, height: 20), element(.vision, y: 24, height: 12)]
+        #expect(VisionMerge.unique(elements) == [0, 1])
+    }
+
+    @Test func itemsOfOpenMenusAreClickedWithTheMouse() {
+        #expect(ElementSnapshot(role: "AXMenuItem", frame: .zero, source: .window).clicksWithMouse)
+        #expect(ElementSnapshot(role: "AXButton", frame: .zero, source: .menu).clicksWithMouse)
+        #expect(!ElementSnapshot(role: "AXButton", frame: .zero).clicksWithMouse)
+    }
 }

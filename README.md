@@ -150,6 +150,7 @@ Para ver el registro, incluidos los tiempos de cada fuente:
 ## Limitaciones conocidas
 
 - Una app lenta en responder, o el texto de una ventana recién abierta, puede quedarse sin etiquetas, porque no se añaden después.
+- Si el texto de una ventana no llega a tiempo, la app baja la resolución de su captura y, tras tres veces seguidas, deja de leer su texto hasta que la ventana cambie de tamaño.
 - El texto solo se reconoce en la ventana activa y con el nivel rápido de Vision, que puede fallar con letra pequeña. La captura se limita a 2560 x 1440 píxeles en total.
 - Algunas apps dicen haber aceptado una acción de accesibilidad y no hacen nada.
 - La interfaz está solo en español.

@@ -88,7 +88,7 @@ public struct AXElementQuery: Sendable {
         // The tree stayed empty: ask for it as an assistive app would, until the labels are due.
         AccessibilityActivator.enhance(application, pid: pid)
         while found.isEmpty, !flag.isCancelled, ContinuousClock.now < deadline {
-            Thread.sleep(forTimeInterval: 0.01)
+            Thread.sleep(forTimeInterval: 0.03)
             found = elements(below: window, budget: budget, source: .window, flag: flag)
         }
         return found

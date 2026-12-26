@@ -4,6 +4,7 @@ import AXKit
 import AppKit
 import InputKit
 import OverlayKit
+import ScreenVision
 import VimactionCore
 import os
 
@@ -16,6 +17,7 @@ import os
 final class HintModeController {
     /// The labels appear this long after the shortcut at the latest. Drawing takes the rest of 150 ms.
     private static let deadline: Duration = .milliseconds(130)
+    private static var budget = RecognitionBudget()
 
     /// An element with a label, and what is needed to click it.
     private struct Target: Sendable {
@@ -47,6 +49,8 @@ final class HintModeController {
     /// The name of each source still to answer, by rank.
     private var names: [Int: String] = [:]
     private var textTask: Task<Void, Never>?
+    /// The window whose text is being recognised, when being late would be down to its size.
+    private var recognising: UInt32?
     private var timer: Task<Void, Never>?
     private var revealedAt = ContinuousClock.now
     private var targets: [Target] = []
@@ -124,10 +128,8 @@ final class HintModeController {
 
         // The capture starts first, as it takes longest.
         expect("textRecognition", rank: 1000)
-        textTask = Task.detached(priority: .userInitiated) {
-            let elements = (try? await VisionAugmenter().elements(pid: pid)) ?? []
-            let found = elements.map { Target(element: $0, handle: nil, bundleID: bundleID, window: nil) }
-            await self.arrived(found, rank: 1000)
+        textTask = Task(priority: .userInitiated) {
+            await self.recognise(pid: pid, bundleID: bundleID)
         }
 
         var query = AXElementQuery(deadline: hotkeyAt + Self.deadline)
@@ -152,6 +154,21 @@ final class HintModeController {
             guard !Task.isCancelled else { return }
             self?.reveal()
         }
+    }
+
+    private func recognise(pid: pid_t, bundleID: String) async {
+        guard isActive, let window = ScreenTextDetector.frontWindow(pid: pid) else { return arrived([], rank: 1000) }
+        guard let share = Self.budget.share(window: window.id, size: window.frame.size) else {
+            latency.notice("textRecognition: skipped after repeated misses")
+            return arrived([], rank: 1000)
+        }
+        // A window not listed yet is late because of that, not because of its size.
+        recognising = ScreenTextDetector.isListed(window) ? window.id : nil
+        let elements = (try? await VisionAugmenter().elements(in: window, share: share)) ?? []
+        guard !Task.isCancelled, isActive else { return }
+        if let recognising { Self.budget.arrived(window: recognising) }
+        recognising = nil
+        arrived(elements.map { Target(element: $0, handle: nil, bundleID: bundleID, window: nil) }, rank: 1000)
     }
 
     /// Mission Control belongs to no application, so it has labels of its own.
@@ -225,6 +242,12 @@ final class HintModeController {
         timer?.cancel()
         revealedAt = .now
         let missed = names.values.sorted().joined(separator: ", ")
+        // Recognition that did not make it is of no use any more.
+        if names.removeValue(forKey: 1000) != nil {
+            textTask?.cancel()
+            if let recognising { Self.budget.missed(window: recognising) }
+            latency.notice("textRecognition: cancelled at the deadline")
+        }
         let found = VisionMerge.unique(arrivedInTime.map(\.element)).map { arrivedInTime[$0] }
         // An application that was just switched on has nothing to show yet.
         let isActivating =
@@ -310,7 +333,7 @@ final class HintModeController {
     private func perform(_ action: ClickAction, on target: Target) {
         stop()
         let point = target.element.clickPoint
-        let handle = target.handle
+        let handle = target.element.clicksWithMouse ? nil : target.handle
         let window = target.window
         Task {
             // A window in the background comes forward first, like it would under a real pointer.
