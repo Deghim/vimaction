@@ -13,7 +13,7 @@ public final class EventTap {
     private let handler: Handler
     private let onFailure: @MainActor () -> Void
     private var port: CFMachPort?
-    private var source: CFRunLoopSource?
+    private var isEnabled = false
 
     public init(types: [CGEventType], handler: @escaping Handler, onFailure: @escaping @MainActor () -> Void) {
         mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
@@ -21,9 +21,10 @@ public final class EventTap {
         self.onFailure = onFailure
     }
 
-    /// Installs the tap. Returns false when the system refuses, which happens without the Accessibility permission.
+    /// Creates the tap, switched off, so that switching it on later costs next to nothing.
+    /// Returns false when the system refuses, which happens without the Accessibility permission.
     @discardableResult
-    public func start() -> Bool {
+    public func prepare() -> Bool {
         guard port == nil else { return true }
 
         let callback: CGEventTapCallBack = { _, type, event, refcon in
@@ -45,29 +46,32 @@ public final class EventTap {
             )
         else { return false }
 
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: port, enable: true)
+        CGEvent.tapEnable(tap: port, enable: false)
+        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0), .commonModes)
         self.port = port
-        self.source = source
         return true
     }
 
-    public func stop() {
-        guard let port else { return }
-        CGEvent.tapEnable(tap: port, enable: false)
-        if let source {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+    /// Switches the tap on. Returns false when it cannot be.
+    public func enable() -> Bool {
+        guard prepare(), let port else { return false }
+        isEnabled = true
+        CGEvent.tapEnable(tap: port, enable: true)
+        return CGEvent.tapIsEnabled(tap: port)
+    }
+
+    public func disable() {
+        isEnabled = false
+        if let port {
+            CGEvent.tapEnable(tap: port, enable: false)
         }
-        CFMachPortInvalidate(port)
-        self.port = nil
-        source = nil
     }
 
     private func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
         // The system disables a tap whose callback was too slow; without this every key would leak through.
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let port {
+            // A tap switched off on purpose stays off.
+            if isEnabled, let port {
                 CGEvent.tapEnable(tap: port, enable: true)
                 if !CGEvent.tapIsEnabled(tap: port) { onFailure() }
             }

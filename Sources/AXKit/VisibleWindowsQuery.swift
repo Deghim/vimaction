@@ -12,6 +12,19 @@ public struct BackgroundWindow: Sendable, Equatable {
     /// Frames of the windows in front of this one.
     let occluders: [CGRect]
 
+    /// Whether this is the frontmost window of its application.
+    public var isInFront: Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let first = list.first {
+            ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0
+                && ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
+        }
+        guard let bounds = first?[kCGWindowBounds as String] as? NSDictionary,
+            let shown = CGRect(dictionaryRepresentation: bounds)
+        else { return false }
+        return abs(shown.minX - frame.minX) <= 3 && abs(shown.minY - frame.minY) <= 3
+    }
+
     /// Brings the window to the front of its application. Blocking; call it off the main thread.
     ///
     /// A click on a window in the background only brings it forward in most applications,
@@ -66,7 +79,7 @@ public enum VisibleWindowsQuery {
     }
 
     /// Everything in `window` that should get a label and is not covered by a window in front.
-    public static func elements(in window: BackgroundWindow, nodeBudget: Int = 1500) -> [FoundElement] {
+    public static func elements(in window: BackgroundWindow, nodeBudget: Int = 1500, flag: CancelFlag? = nil) -> [FoundElement] {
         let application = AXElement.application(pid: window.pid)
         application.setMessagingTimeout(seconds: 0.25)
         AccessibilityActivator.prepare(application, pid: window.pid)
@@ -74,8 +87,8 @@ public enum VisibleWindowsQuery {
         _ = try? application.role()
         guard let element = accessibilityWindow(pid: window.pid, frame: window.frame) else { return [] }
 
-        let traversal = TreeTraversal(budget: nodeBudget)
-        guard let root = try? traversal.visit(element, clip: nil) else { return [] }
+        let traversal = TreeTraversal(budget: nodeBudget, occluders: window.occluders, flag: flag)
+        guard let root = traversal.visit(element, clip: window.frame) else { return [] }
         return traversal.found(root: root, source: .window).filter { found in
             let point = found.snapshot.clickPoint
             return window.frame.contains(point) && WindowOcclusion.isVisible(point, behind: window.occluders)

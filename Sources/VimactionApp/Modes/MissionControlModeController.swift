@@ -10,9 +10,9 @@ import os
 /// Labels the windows and desktops of Mission Control: type a label to open its item.
 @MainActor
 final class MissionControlModeController {
-    /// How often the overview is read again. It changes while it opens, when the Spaces bar
-    /// unfolds and when the user moves to another desktop, and it can close at any time.
+    /// How often the overview is read again once it has labels.
     private static let pollInterval: Duration = .milliseconds(200)
+    private static let openingInterval: Duration = .milliseconds(30)
     /// How long the overview may take to appear after the mode started.
     private static let openingGrace: Duration = .milliseconds(1500)
 
@@ -20,6 +20,7 @@ final class MissionControlModeController {
     private let overlay: OverlayController
     private let interceptor: KeyInterceptor
     private let settings: Settings
+    private let hotkeyAt: ContinuousClock.Instant
     private let onKey: @MainActor (KeyStroke) -> Bool
     private let onFailure: @MainActor () -> Void
     private let onExit: @MainActor () -> Void
@@ -35,6 +36,7 @@ final class MissionControlModeController {
         overlay: OverlayController,
         interceptor: KeyInterceptor,
         settings: Settings,
+        hotkeyAt: ContinuousClock.Instant,
         onKey: @escaping @MainActor (KeyStroke) -> Bool,
         onFailure: @escaping @MainActor () -> Void,
         onExit: @escaping @MainActor () -> Void
@@ -42,6 +44,7 @@ final class MissionControlModeController {
         self.overlay = overlay
         self.interceptor = interceptor
         self.settings = settings
+        self.hotkeyAt = hotkeyAt
         self.onKey = onKey
         self.onFailure = onFailure
         self.onExit = onExit
@@ -52,6 +55,7 @@ final class MissionControlModeController {
         let started = interceptor.start(
             shortcut: settings.hintShortcut.modifiers,
             onKeyDown: { [weak self] stroke in self?.handle(stroke) ?? false },
+            onClick: { [weak self] in self?.stop() },
             onFailure: onFailure
         )
         guard started else { return false }
@@ -81,7 +85,7 @@ final class MissionControlModeController {
             var wasShowing = false
             var previous: [MissionControlTarget]?
             while !Task.isCancelled {
-                let displays = await Task.detached { MissionControlQuery.displays() }.value
+                let displays = await Blocking.run { MissionControlQuery.displays() }
                 guard let self, !Task.isCancelled, self.isActive else { return }
 
                 if displays.isEmpty {
@@ -101,7 +105,7 @@ final class MissionControlModeController {
                     }
                     previous = current
                 }
-                try? await Task.sleep(for: Self.pollInterval)
+                try? await Task.sleep(for: self.targets.isEmpty ? Self.openingInterval : Self.pollInterval)
             }
         }
     }
@@ -117,6 +121,8 @@ final class MissionControlModeController {
         }
         session = MissionControlSession(labels: labels)
         overlay.showHints(zip(labels, found).map { HintItem(label: $0, point: $1.labelPoint) })
+        let elapsed = (ContinuousClock.now - hotkeyAt).description
+        log.notice("Mission Control labels after \(elapsed, privacy: .public)")
     }
 
     /// Returns false to let the key go on.
@@ -156,7 +162,7 @@ final class MissionControlModeController {
         let log = log
         stop()
         Task {
-            if await !Task.detached(operation: { target.press() }).value {
+            if await !Blocking.run({ target.press() }) {
                 log.error("Mission Control did not accept the selection")
             }
         }

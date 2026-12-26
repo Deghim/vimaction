@@ -3,7 +3,6 @@
 import AppKit
 import ApplicationServices
 import VimactionCore
-import os
 
 /// An element and, when it came from accessibility, the handle that can act on it.
 public struct FoundElement: Sendable {
@@ -16,91 +15,104 @@ public struct FoundElement: Sendable {
     }
 }
 
-public protocol ElementQuerying: Sendable {
-    /// Collects every element that should get a label.
-    /// - Parameters:
-    ///   - pid: the frontmost application.
-    ///   - otherPIDs: every other running application, searched for menu bar extras.
-    func hintableElements(pid: pid_t, otherPIDs: [pid_t]) async throws -> [FoundElement]
+/// One place elements come from. Readers block, and run side by side on `Blocking.queue`.
+public struct ElementReader: Sendable {
+    public let name: String
+    public let read: @Sendable (CancelFlag) -> [FoundElement]
 }
 
-public struct AXElementQuery: ElementQuerying {
-    /// The most nodes one activation may visit.
+public struct AXElementQuery: Sendable {
+    /// The most nodes one activation may visit in the focused window.
     public var nodeBudget = 5000
     /// How long requests to the frontmost application may block, in seconds.
     public var messagingTimeout: Float = 0.25
-    /// How long the very first activation waits for the menu bar extras of other applications.
-    public var extrasDeadline: Duration = .milliseconds(150)
     /// Whether the icons in the Dock get labels too.
     public var includesDock = true
+    /// Whether an application with an empty tree is asked for it as an assistive app would.
+    public var enhancesEmptyTrees = true
 
-    private let activator: AccessibilityActivator
+    /// When the labels are shown: waiting for a tree past this is of no use.
+    private let deadline: ContinuousClock.Instant
 
-    public init(activator: AccessibilityActivator) {
-        self.activator = activator
+    public init(deadline: ContinuousClock.Instant) {
+        self.deadline = deadline
     }
 
-    public func hintableElements(pid: pid_t, otherPIDs: [pid_t]) async throws -> [FoundElement] {
-        let start = ContinuousClock.now
+    /// The sources of the frontmost application and the system, in the order of their labels.
+    public func readers(pid: pid_t) -> [ElementReader] {
+        let timeout = messagingTimeout
+        let budget = nodeBudget
+        let enhances = enhancesEmptyTrees
+        let deadline = deadline
+        let application: @Sendable () -> AXElement = {
+            let application = AXElement.application(pid: pid)
+            application.setMessagingTimeout(seconds: timeout)
+            return application
+        }
 
-        // Asking every process for its extras takes longer than an activation may. The result of
-        // the previous scan is used right away, and a new scan refreshes it for next time.
-        var extras = Self.extrasCache.value
-        let pids = [pid] + otherPIDs
-        Self.extrasCache.refreshIfIdle { Self.timed("extrasScan") { Self.menuBarExtras(pids: pids) } }
-
-        let application = AXElement.application(pid: pid)
-        application.setMessagingTimeout(seconds: messagingTimeout)
-        AccessibilityActivator.prepare(application, pid: pid)
-
-        var elements = try Self.timed("popUpMenu") { try Self.openMenuItems() }
-        elements += Self.timed("menuBar") { Self.menuBarItems(of: application) }
-        let focusedStarted = ContinuousClock.now
-        let focused = try await focusedWindow(of: application)
-        let focusedElapsed = (ContinuousClock.now - focusedStarted).description
-        Self.latency.notice("focusedWindow: \(focused.count) elements in \(focusedElapsed, privacy: .public)")
-        elements += focused
-        elements += try Self.timed("notifications") { try Self.notificationElements() }
+        var readers = [
+            ElementReader(name: "popUpMenu") { Self.openMenuItems(flag: $0) },
+            ElementReader(name: "focusedWindow") {
+                Self.focusedWindow(of: application(), pid: pid, budget: budget, enhances: enhances, deadline: deadline, flag: $0)
+            },
+            ElementReader(name: "menuBar") { _ in Self.menuBarItems(of: application()) },
+        ]
         if includesDock {
-            elements += Self.timed("dock") { Self.dockItems() }
+            readers.append(ElementReader(name: "dock") { _ in Self.dockItems() })
         }
-
-        // Only the first activation has nothing cached and waits, up to the deadline.
-        let waitStarted = ContinuousClock.now
-        while extras == nil, ContinuousClock.now - start < extrasDeadline {
-            try await Task.sleep(for: .milliseconds(10))
-            extras = Self.extrasCache.value
-        }
-        let waited = (ContinuousClock.now - waitStarted).description
-        Self.latency.notice("extras: \(extras?.count ?? 0) elements, waited \(waited, privacy: .public)")
-        elements += extras ?? []
-        return elements
+        readers.append(ElementReader(name: "extras") { _ in Self.menuBarExtras() })
+        readers.append(ElementReader(name: "notifications") { Self.notificationElements(flag: $0) })
+        return readers
     }
 
-    private func focusedWindow(of application: AXElement) async throws -> [FoundElement] {
+    /// Frame of the focused window of an application, in accessibility coordinates.
+    public static func focusedWindowFrame(pid: pid_t) -> CGRect? {
+        let application = AXElement.application(pid: pid)
+        application.setMessagingTimeout(seconds: 0.25)
+        guard let window = try? application.focusedWindow() else { return nil }
+        let values = window.values(of: [kAXPositionAttribute, kAXSizeAttribute])
+        return AXDecode.frame(position: values[0], size: values[1])
+    }
+
+    // MARK: Focused window
+
+    private static func focusedWindow(
+        of application: AXElement, pid: pid_t, budget: Int, enhances: Bool,
+        deadline: ContinuousClock.Instant, flag: CancelFlag
+    ) -> [FoundElement] {
+        AccessibilityActivator.prepare(application, pid: pid)
         guard let window = try? application.focusedWindow() else { return [] }
-        var found = try Self.elements(below: window, budget: nodeBudget, source: .window)
-        guard found.isEmpty else { return found }
-        // The tree stayed empty: ask for it as an assistive app would, and give it a moment.
-        try Task.checkCancellation()
-        activator.enhance(application)
-        for _ in 0..<5 where found.isEmpty {
-            try await Task.sleep(for: .milliseconds(20))
-            found = try Self.elements(below: window, budget: nodeBudget, source: .window)
+        var found = elements(below: window, budget: budget, source: .window, flag: flag)
+        // Only a window that answers and has nothing: a slow application is not an empty one.
+        guard found.isEmpty, enhances, !flag.isCancelled, answers(window) else { return found }
+        // The tree stayed empty: ask for it as an assistive app would, until the labels are due.
+        AccessibilityActivator.enhance(application, pid: pid)
+        while found.isEmpty, !flag.isCancelled, ContinuousClock.now < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+            found = elements(below: window, budget: budget, source: .window, flag: flag)
         }
         return found
     }
 
-    private static func elements(below root: AXElement, budget: Int, source: ElementSource) throws -> [FoundElement] {
-        let traversal = TreeTraversal(budget: budget)
-        guard let index = try traversal.visit(root, clip: nil) else { return [] }
+    private static func answers(_ window: AXElement) -> Bool {
+        do {
+            _ = try window.value(of: kAXChildrenAttribute)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func elements(below root: AXElement, budget: Int, source: ElementSource, flag: CancelFlag) -> [FoundElement] {
+        let traversal = TreeTraversal(budget: budget, flag: flag)
+        guard let index = traversal.visit(root, clip: nil) else { return [] }
         return traversal.found(root: index, source: source)
     }
 
     // MARK: Pop-up and context menus
 
     /// The items of the menus that are open, whichever application they belong to.
-    private static func openMenuItems() throws -> [FoundElement] {
+    private static func openMenuItems(flag: CancelFlag) -> [FoundElement] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
         let ownPID = ProcessInfo.processInfo.processIdentifier
@@ -121,7 +133,7 @@ public struct AXElementQuery: ElementQuerying {
             var element = AXElement(hit)
             for _ in 0..<5 {
                 if (try? element.role()) == "AXMenu" {
-                    result += try elements(below: element, budget: 500, source: .menu)
+                    result += elements(below: element, budget: 500, source: .menu, flag: flag)
                     break
                 }
                 guard let parent = try? element.element(of: kAXParentAttribute) else { break }
@@ -133,34 +145,38 @@ public struct AXElementQuery: ElementQuerying {
 
     // MARK: Menu bar
 
-    private static let latency = Logger(subsystem: "io.github.deghim.vimaction", category: "latency")
+    /// The processes that have menu bar extras. Asking every process takes far too long for an
+    /// activation, so that happens when applications start or quit.
+    private static let extraOwners = ProcessList()
 
-    /// Logs how long one source took and how many elements it gave.
-    private static func timed(_ source: String, _ work: () throws -> [FoundElement]) rethrows -> [FoundElement] {
-        let started = ContinuousClock.now
-        let found = try work()
-        let elapsed = (ContinuousClock.now - started).description
-        latency.notice("\(source, privacy: .public): \(found.count) elements in \(elapsed, privacy: .public)")
-        return found
+    /// Finds which processes have menu bar extras. Blocking and slow; call it off the main thread.
+    public static func scanMenuBarExtras() {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let owners = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy != .prohibited && $0.processIdentifier != ownPID }
+            .map(\.processIdentifier)
+            .filter { pid in
+                let application = AXElement.application(pid: pid)
+                // An unresponsive application must not hold up the rest.
+                application.setMessagingTimeout(seconds: 0.05)
+                return (try? application.element(of: "AXExtrasMenuBar")) != nil
+            }
+        extraOwners.replace(with: owners)
     }
-
-    private static let extrasCache = RefreshingCache<[FoundElement]>()
 
     private static func menuBarItems(of application: AXElement) -> [FoundElement] {
         guard let menuBar = try? application.element(of: kAXMenuBarAttribute) else { return [] }
         return children(of: menuBar, source: .menuBar)
     }
 
-    private static func menuBarExtras(pids: [pid_t]) -> [FoundElement] {
-        var result: [FoundElement] = []
-        for pid in pids {
+    /// Read live, so that a label is never drawn where an icon used to be.
+    private static func menuBarExtras() -> [FoundElement] {
+        extraOwners.value.flatMap { pid in
             let application = AXElement.application(pid: pid)
-            // Most applications have no extras; an unresponsive one must not hold up the rest.
             application.setMessagingTimeout(seconds: 0.05)
-            guard let extras = try? application.element(of: "AXExtrasMenuBar") else { continue }
-            result.append(contentsOf: children(of: extras, source: .menuBarExtra))
+            guard let extras = try? application.element(of: "AXExtrasMenuBar") else { return [FoundElement]() }
+            return children(of: extras, source: .menuBarExtra)
         }
-        return result
     }
 
     private static func children(of element: AXElement, source: ElementSource) -> [FoundElement] {
@@ -212,7 +228,7 @@ public struct AXElementQuery: ElementQuerying {
     // MARK: Notification Center
 
     /// The buttons of notifications that are currently on screen.
-    private static func notificationElements() throws -> [FoundElement] {
+    private static func notificationElements(flag: CancelFlag) -> [FoundElement] {
         guard
             let center =
                 NSRunningApplication
@@ -225,20 +241,11 @@ public struct AXElementQuery: ElementQuerying {
         var result: [FoundElement] = []
         for window in AXDecode.elements(try? application.value(of: kAXWindowsAttribute)) {
             // The process keeps windows parked off screen while nothing is shown.
-            result += try elements(below: window, budget: 300, source: .notification).filter { element in
+            result += elements(below: window, budget: 300, source: .notification, flag: flag).filter { element in
                 displays.contains { $0.intersects(element.snapshot.clippedFrame) }
             }
         }
         return result
-    }
-
-    /// Frame of the focused window of an application, in accessibility coordinates.
-    public static func focusedWindowFrame(pid: pid_t) -> CGRect? {
-        let application = AXElement.application(pid: pid)
-        application.setMessagingTimeout(seconds: 0.25)
-        guard let window = try? application.focusedWindow() else { return nil }
-        let values = window.values(of: [kAXPositionAttribute, kAXSizeAttribute])
-        return AXDecode.frame(position: values[0], size: values[1])
     }
 
     /// Bounds of the active displays, in the coordinates accessibility uses.
@@ -251,32 +258,19 @@ public struct AXElementQuery: ElementQuerying {
     }
 }
 
-/// Holds the latest result of a slow computation and recomputes it in the background.
-private final class RefreshingCache<Value: Sendable>: @unchecked Sendable {
+private final class ProcessList: @unchecked Sendable {
     private let lock = NSLock()
-    private var stored: Value?
-    private var isRefreshing = false
+    private var stored: [pid_t] = []
 
-    var value: Value? {
+    var value: [pid_t] {
         lock.lock()
         defer { lock.unlock() }
         return stored
     }
 
-    /// Runs `compute` off the calling thread unless a refresh is already under way.
-    func refreshIfIdle(_ compute: @escaping @Sendable () -> Value) {
+    func replace(with pids: [pid_t]) {
         lock.lock()
-        let shouldStart = !isRefreshing
-        if shouldStart { isRefreshing = true }
-        lock.unlock()
-        guard shouldStart else { return }
-
-        Task.detached(priority: .utility) {
-            let result = compute()
-            self.lock.withLock {
-                self.stored = result
-                self.isRefreshing = false
-            }
-        }
+        defer { lock.unlock() }
+        stored = pids
     }
 }

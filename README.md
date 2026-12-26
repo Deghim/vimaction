@@ -82,7 +82,7 @@ Pulsa **⇧⌘Espacio**, espera a que aparezcan las etiquetas y escribe las letr
 
 Si escribes la etiqueta sin haber soltado todavía las teclas del atajo, esas teclas no cuentan: es un clic normal. Para usarlas como modificador, suéltalas y vuelve a pulsarlas.
 
-Las etiquetas también se cierran solas al cambiar de app o de espacio, al reposar el equipo o las pantallas, al cambiar la configuración de pantallas, al activarse la entrada segura y tras 10 segundos sin escribir.
+Las etiquetas también se cierran solas al hacer clic con el ratón, al cambiar de app o de espacio, al reposar el equipo o las pantallas, al cambiar la configuración de pantallas, al activarse la entrada segura y tras 10 segundos sin escribir.
 
 ![Etiquetas en Ajustes del Sistema](docs/imagenes/ajustes.png)
 
@@ -119,11 +119,11 @@ Si un campo no es válido o no existe, la app avisa, dice cuál es y usa su valo
 ## Cómo funciona
 
 1. Al pulsar el atajo, la app captura el teclado.
-2. Lee por la API de accesibilidad la ventana activa, los menús abiertos, la barra de menús, el Dock, las notificaciones y las demás ventanas visibles.
-3. Muestra esas etiquetas y después añade las del texto que Vision reconoce en la ventana activa.
+2. A la vez, lee por la API de accesibilidad la ventana activa, los menús abiertos, la barra de menús, el Dock, las notificaciones y las demás ventanas visibles, y reconoce el texto de la ventana activa con Vision.
+3. Muestra todas las etiquetas de una sola vez, unos 130 ms después del atajo como máximo, para que estén en pantalla antes de 150 ms (objetivo de diseño). Lo que no esté listo se queda sin etiqueta, y el registro indica qué fuente faltó y por cuánto.
 4. Al completar una etiqueta, hace clic con una acción de accesibilidad cuando el elemento la admite; si no, o si falla, mueve el puntero y hace clic.
 
-Para leer algunas apps, vimaction les activa `AXManualAccessibility`, que las apps de Electron necesitan para exponer su contenido. En esas apps, la accesibilidad sigue activada hasta que sales de ellas, lo que puede aumentar su uso de CPU y de memoria. Si aun así una ventana no expone nada, activa `AXEnhancedUserInterface` mientras hay etiquetas y lo restaura al cerrarlas. Mientras está activado, algunas apps cambian su comportamiento y algunos gestores de ventanas pueden colocarlas mal.
+Para leer algunas apps, vimaction les activa `AXManualAccessibility`, que las apps de Electron necesitan para exponer su contenido. En esas apps, la accesibilidad sigue activada hasta que sales de ellas, lo que puede aumentar su uso de CPU y de memoria. Si aun así la ventana activa no expone nada, activa `AXEnhancedUserInterface` solo en esa app y lo deja activado hasta que sales de ella o de vimaction. En esas apps, algunos gestores de ventanas pueden colocar mal las ventanas, y el primer uso puede no mostrar nada: la app avisa de que está activando su accesibilidad y hay que volver a pulsar el atajo.
 
 ## Privacidad
 
@@ -149,7 +149,7 @@ Para ver el registro, incluidos los tiempos de cada fuente:
 
 ## Limitaciones conocidas
 
-- Las etiquetas del texto reconocido y de algunas ventanas aparecen un momento después que las demás.
+- Una app lenta en responder, o el texto de una ventana recién abierta, puede quedarse sin etiquetas, porque no se añaden después.
 - El texto solo se reconoce en la ventana activa y con el nivel rápido de Vision, que puede fallar con letra pequeña. La captura se limita a 2560 x 1440 píxeles en total.
 - Algunas apps dicen haber aceptado una acción de accesibilidad y no hacen nada.
 - La interfaz está solo en español.

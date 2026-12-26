@@ -21,11 +21,18 @@ final class TreeTraversal {
     private(set) var nodes: [Node] = []
     private var visited = Set<AXElement>()
     private var budget: Int
+    private let occluders: [CGRect]
+    private let flag: CancelFlag?
 
+    // The value is left out: in an editor it is the whole document, and it changes while typing.
     private static let attributes = [
         kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute,
-        kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
+        kAXTitleAttribute, kAXDescriptionAttribute,
         kAXChildrenAttribute, kAXVisibleRowsAttribute,
+    ]
+    /// Roles that can always be pressed, so their actions are not asked for.
+    private static let pressableRoles: Set<String> = [
+        "AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuItem",
     ]
 
     private static let searchPredicateAttribute = "AXUIElementsForSearchPredicate"
@@ -36,15 +43,17 @@ final class TreeTraversal {
     ]
 
     /// `budget` caps how many nodes are visited, so a huge or cyclic tree cannot stall activation.
-    init(budget: Int) {
+    init(budget: Int, occluders: [CGRect] = [], flag: CancelFlag? = nil) {
         self.budget = budget
+        self.occluders = occluders
+        self.flag = flag
     }
 
     /// Visits `element` and its descendants. Returns the node index, or nil when the element
     /// is invisible, already visited, or the budget ran out.
     @discardableResult
-    func visit(_ element: AXElement, clip: CGRect?) throws -> Int? {
-        try Task.checkCancellation()
+    func visit(_ element: AXElement, clip: CGRect?) -> Int? {
+        guard flag?.isCancelled != true else { return nil }
         guard budget > 0, visited.insert(element).inserted else { return nil }
         budget -= 1
 
@@ -60,6 +69,8 @@ final class TreeTraversal {
         } else {
             clipped = frame
         }
+        // Nothing below a covered element shows either.
+        guard !occluders.contains(where: { $0.contains(clipped) }) else { return nil }
 
         let index = nodes.count
         nodes.append(
@@ -68,15 +79,15 @@ final class TreeTraversal {
                 role: role,
                 frame: frame,
                 clippedFrame: clipped,
-                actions: element.actionNames(),
-                searchText: AXDecode.searchText([values[3], values[4], values[5]])
+                actions: actions(of: element, role: role),
+                searchText: AXDecode.searchText([values[3], values[4]])
             ))
 
         if role == "AXWebArea", element.parameterizedAttributeNames().contains(Self.searchPredicateAttribute) {
             // Browsers answer one search far faster than a node-by-node walk, and walking
             // Chromium node by node can trip its accessibility self-protection.
             for child in webAreaDescendants(of: element) {
-                if let childIndex = try visitLeaf(child, clip: clipped) {
+                if let childIndex = visitLeaf(child, clip: clipped) {
                     nodes[index].children.append(childIndex)
                 }
             }
@@ -85,9 +96,9 @@ final class TreeTraversal {
 
         // Tables report every row as a child, including the thousands scrolled out of view.
         let usesVisibleRows = role == "AXTable" || role == "AXOutline"
-        let children = AXDecode.elements(usesVisibleRows ? (values[7] ?? values[6]) : values[6])
+        let children = AXDecode.elements(usesVisibleRows ? (values[6] ?? values[5]) : values[5])
         for child in children {
-            if let childIndex = try visit(child, clip: clipped) {
+            if let childIndex = visit(child, clip: clipped) {
                 nodes[index].children.append(childIndex)
             }
         }
@@ -95,16 +106,17 @@ final class TreeTraversal {
     }
 
     /// Records an element without descending into it.
-    private func visitLeaf(_ element: AXElement, clip: CGRect) throws -> Int? {
-        try Task.checkCancellation()
+    private func visitLeaf(_ element: AXElement, clip: CGRect) -> Int? {
+        guard flag?.isCancelled != true else { return nil }
         guard budget > 0, visited.insert(element).inserted else { return nil }
         budget -= 1
 
-        let values = element.values(of: Array(Self.attributes.prefix(6)))
+        let values = element.values(of: Array(Self.attributes.prefix(5)))
         guard let role = values[0] as? String,
             let frame = AXDecode.frame(position: values[1], size: values[2]),
             clip.intersects(frame)
         else { return nil }
+        guard !occluders.contains(where: { $0.contains(clip.intersection(frame)) }) else { return nil }
 
         nodes.append(
             Node(
@@ -112,10 +124,14 @@ final class TreeTraversal {
                 role: role,
                 frame: frame,
                 clippedFrame: clip.intersection(frame),
-                actions: element.actionNames(),
-                searchText: AXDecode.searchText([values[3], values[4], values[5]])
+                actions: actions(of: element, role: role),
+                searchText: AXDecode.searchText([values[3], values[4]])
             ))
         return nodes.count - 1
+    }
+
+    private func actions(of element: AXElement, role: String) -> [String] {
+        Self.pressableRoles.contains(role) ? [kAXPressAction] : element.actionNames()
     }
 
     private func webAreaDescendants(of webArea: AXElement) -> [AXElement] {

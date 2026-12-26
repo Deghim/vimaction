@@ -37,18 +37,12 @@ public enum HintEvent: Equatable, Sendable {
 
 /// The input state machine of label click mode.
 public struct HintSession: Sendable {
-    public private(set) var labels: [String]
+    public let labels: [String]
     public private(set) var prefix = ""
 
     /// `labels` must be uppercase and prefix-free, as produced by `HintLabelGenerator`.
     public init(labels: [String]) {
         self.labels = labels
-    }
-
-    /// Adds labels for elements found after the first ones were shown. Together with the
-    /// existing labels they must still be prefix-free.
-    public mutating func append(labels more: [String]) {
-        labels.append(contentsOf: more)
     }
 
     public var visible: [Int] {

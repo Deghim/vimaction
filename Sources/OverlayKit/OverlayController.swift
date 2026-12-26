@@ -38,16 +38,28 @@ public struct HintStyle: Sendable {
     }
 }
 
-/// Draws labels on a transparent panel per screen.
+/// Draws labels on a transparent panel per screen. The panels and the label pictures are made
+/// ahead of time and reused.
 ///
 /// Everything passed in uses accessibility coordinates: origin at the top-left of the primary
 /// screen, y growing downward.
 @MainActor
 public final class OverlayController {
+    /// The most label pictures kept. Beyond it they are all drawn again when needed.
+    private static let pictureLimit = 1000
+    /// Room around a label's picture so that its border is not cut.
+    private static let margin: CGFloat = 1
+
+    private struct Picture {
+        let image: CGImage
+        /// The size of the label, without the margin.
+        let size: CGSize
+    }
+
     private struct Entry {
         let label: String
-        let background: CALayer
-        let text: CATextLayer
+        let layer: CALayer
+        let scale: CGFloat
     }
 
     private struct Placement {
@@ -56,42 +68,50 @@ public final class OverlayController {
         let scale: CGFloat
     }
 
-    public var style = HintStyle()
+    public var style = HintStyle() {
+        didSet { pictures = [:] }
+    }
     private var panels: [OverlayPanel] = []
     private var screenFrames: [CGRect] = []
     private var screenScales: [CGFloat] = []
     private var primaryHeight: CGFloat = 0
     private var entries: [Entry] = []
+    private var pictures: [String: Picture] = [:]
     private var isReversed = false
-    /// Where the pointer's tip was when the panels were prepared, in accessibility coordinates.
-    private var pointerTip: CGPoint?
 
     public init() {}
 
-    public func showHints(_ items: [HintItem]) {
-        preparePanels()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        clearLayers()
-        for item in items {
-            addEntry(label: item.label, at: item.point)
+    /// Makes the panels and the pictures of `labels`, so that the first labels cost no more
+    /// than any later ones. Call it again when the displays change.
+    public func prepare(labels: [String]) {
+        hide()
+        panels = []
+        buildPanels()
+        for scale in Set(screenScales) {
+            for label in labels {
+                _ = picture(label, typedCount: 0, scale: scale)
+            }
         }
-        CATransaction.commit()
-        panels.forEach { $0.orderFrontRegardless() }
+        // The first time a panel is ordered in is far slower than the rest.
+        panels.forEach {
+            $0.orderFrontRegardless()
+            $0.orderOut(nil)
+        }
     }
 
-    /// Adds labels to the ones already shown, for elements that were found later.
-    /// `typedPrefix` is what the user has typed so far; labels that do not start with it stay hidden.
-    public func appendHints(_ items: [HintItem], typedPrefix: String) {
-        preparePanels()
+    /// - Parameter committed: called once the labels have been handed to the window server.
+    public func showHints(_ items: [HintItem], committed: @escaping @Sendable () -> Void = {}) {
+        if panels.isEmpty { buildPanels() }
+        // The pointer cannot be hidden from a background application, so a label it would
+        // cover steps aside instead.
+        let mouse = NSEvent.mouseLocation
+        let pointerTip = CGPoint(x: mouse.x, y: primaryHeight - mouse.y)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock(committed)
+        clearLayers()
         for item in items {
-            let countBefore = entries.count
-            addEntry(label: item.label, at: item.point)
-            if entries.count > countBefore, !item.label.hasPrefix(typedPrefix) {
-                entries[countBefore].background.isHidden = true
-            }
+            addEntry(label: item.label, at: item.point, pointerTip: pointerTip)
         }
         CATransaction.commit()
         panels.forEach { $0.orderFrontRegardless() }
@@ -103,9 +123,9 @@ public final class OverlayController {
         CATransaction.setDisableActions(true)
         for entry in entries {
             let matches = entry.label.hasPrefix(prefix)
-            entry.background.isHidden = !matches
+            entry.layer.isHidden = !matches
             if matches {
-                entry.text.string = attributedLabel(entry.label, typedCount: prefix.count)
+                entry.layer.contents = picture(entry.label, typedCount: prefix.count, scale: entry.scale)?.image
             }
         }
         CATransaction.commit()
@@ -117,34 +137,32 @@ public final class OverlayController {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (index, entry) in entries.enumerated() {
-            entry.background.zPosition = CGFloat(isReversed ? entries.count - index : index)
+            entry.layer.zPosition = CGFloat(isReversed ? entries.count - index : index)
         }
         CATransaction.commit()
     }
 
     public func hide() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         clearLayers()
+        CATransaction.commit()
         panels.forEach { $0.orderOut(nil) }
-        panels.removeAll()
     }
 
     // MARK: Panels
 
-    /// Creates one panel per screen unless they exist already.
-    private func preparePanels() {
-        guard panels.isEmpty else { return }
+    private func buildPanels() {
         let screens = NSScreen.screens
         screenFrames = screens.map(\.frame)
         screenScales = screens.map(\.backingScaleFactor)
         // The primary screen defines the origin of both coordinate spaces.
         primaryHeight = screenFrames.first?.height ?? 0
-        let mouse = NSEvent.mouseLocation
-        pointerTip = CGPoint(x: mouse.x, y: primaryHeight - mouse.y)
         panels = screenFrames.map { OverlayPanel(screenFrame: $0) }
     }
 
     private func clearLayers() {
-        entries.forEach { $0.background.removeFromSuperlayer() }
+        entries.forEach { $0.layer.removeFromSuperlayer() }
         entries.removeAll()
         isReversed = false
     }
@@ -185,42 +203,79 @@ public final class OverlayController {
         return string
     }
 
-    private func addEntry(label: String, at point: CGPoint) {
-        let string = attributedLabel(label, typedCount: 0)
+    /// The label drawn once: its background, border and letters.
+    private func picture(_ label: String, typedCount: Int, scale: CGFloat) -> Picture? {
+        let key = "\(label) \(typedCount) \(scale)"
+        if let picture = pictures[key] { return picture }
+
+        let string = attributedLabel(label, typedCount: typedCount)
         let textSize = string.size()
         let size = CGSize(width: ceil(textSize.width) + 8, height: ceil(textSize.height) + 3)
-        // The pointer cannot be hidden from a background application, so a label it would
-        // cover steps aside instead.
-        let point = ScreenGeometry.labelCenter(point, size: size, avoidingPointerAt: pointerTip)
-        guard let placement = place(point) else { return }
+        let margin = Self.margin
+        guard
+            let context = CGContext(
+                data: nil, width: Int((size.width + 2 * margin) * scale), height: Int((size.height + 2 * margin) * scale),
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        context.translateBy(x: margin, y: margin)
 
-        let background = CALayer()
-        background.frame = CGRect(
-            x: (placement.origin.x - size.width / 2).rounded(),
-            y: (placement.origin.y - size.height / 2).rounded(),
-            width: size.width,
-            height: size.height
-        )
-        background.backgroundColor = style.background(for: label).cgColor
-        background.borderColor = NSColor(calibratedWhite: 1, alpha: 0.35).cgColor
-        background.borderWidth = 0.5
+        let bounds = CGRect(origin: .zero, size: size)
         // Never rounder than a pill.
-        background.cornerRadius = min(style.cornerRadius, size.height / 2)
-        background.zPosition = CGFloat(entries.count)
-        // A soft drop shadow that lifts the label off whatever is behind it.
-        background.shadowColor = NSColor.black.cgColor
-        background.shadowOpacity = 0.28
-        background.shadowRadius = 2.5
-        background.shadowOffset = CGSize(width: 0, height: -1)
+        let radius = min(style.cornerRadius, size.height / 2)
+        context.setFillColor(style.background(for: label).cgColor)
+        context.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.fillPath()
+        context.setStrokeColor(NSColor(calibratedWhite: 1, alpha: 0.35).cgColor)
+        context.setLineWidth(0.5)
+        let inner = max(radius - 0.25, 0)
+        context.addPath(CGPath(roundedRect: bounds.insetBy(dx: 0.25, dy: 0.25), cornerWidth: inner, cornerHeight: inner, transform: nil))
+        context.strokePath()
 
-        let text = CATextLayer()
-        text.string = string
-        text.contentsScale = placement.scale
-        text.alignmentMode = .center
-        text.frame = CGRect(x: 0, y: 1.5, width: size.width, height: ceil(textSize.height))
-        background.addSublayer(text)
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        string.draw(at: CGPoint(x: (size.width - textSize.width) / 2, y: 1.5))
+        NSGraphicsContext.current = previous
 
-        placement.host.addSublayer(background)
-        entries.append(Entry(label: label, background: background, text: text))
+        guard let image = context.makeImage() else { return nil }
+        if pictures.count >= Self.pictureLimit { pictures = [:] }
+        let picture = Picture(image: image, size: size)
+        pictures[key] = picture
+        return picture
+    }
+
+    private func addEntry(label: String, at point: CGPoint, pointerTip: CGPoint) {
+        // The size of a label does not depend on the screen, so the first scale will do to place it.
+        guard let measured = picture(label, typedCount: 0, scale: screenScales.first ?? 2) else { return }
+        let size = measured.size
+        let point = ScreenGeometry.labelCenter(point, size: size, avoidingPointerAt: pointerTip)
+        guard let placement = place(point), let picture = picture(label, typedCount: 0, scale: placement.scale) else { return }
+
+        let margin = Self.margin
+        let layer = CALayer()
+        layer.frame = CGRect(
+            x: (placement.origin.x - size.width / 2).rounded() - margin,
+            y: (placement.origin.y - size.height / 2).rounded() - margin,
+            width: size.width + 2 * margin,
+            height: size.height + 2 * margin
+        )
+        layer.contents = picture.image
+        layer.contentsScale = placement.scale
+        layer.zPosition = CGFloat(entries.count)
+        // A soft drop shadow that lifts the label off whatever is behind it. With its path
+        // given, it is not worked out from the picture's pixels on every frame.
+        let radius = min(style.cornerRadius, size.height / 2)
+        layer.shadowColor = NSColor.black.cgColor
+        layer.shadowOpacity = 0.28
+        layer.shadowRadius = 2.5
+        layer.shadowOffset = CGSize(width: 0, height: -1)
+        layer.shadowPath = CGPath(
+            roundedRect: CGRect(x: margin, y: margin, width: size.width, height: size.height),
+            cornerWidth: radius, cornerHeight: radius, transform: nil)
+
+        placement.host.addSublayer(layer)
+        entries.append(Entry(label: label, layer: layer, scale: placement.scale))
     }
 }

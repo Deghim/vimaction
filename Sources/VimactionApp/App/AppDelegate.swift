@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notices.append("Falta el permiso de Accesibilidad. Actívalo en Ajustes del Sistema > Privacidad y seguridad > Accesibilidad.")
             waitForPermission()
         }
+        modes.warmUp()
         if !ScreenTextDetector.hasPermission {
             notices.append("Sin el permiso de Grabación de pantalla no se etiqueta el texto en pantalla.")
         }
@@ -65,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         permissionTimer?.invalidate()
+        AccessibilityActivator.restoreAll()
     }
 
     // MARK: Status item
@@ -106,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.permissionTimer?.invalidate()
                 self.permissionTimer = nil
                 self.permissionGranted()
+                self.modes?.warmUp()
             }
         }
     }
@@ -114,10 +117,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log.notice("Accessibility permission granted")
         if !ScreenTextDetector.hasPermission {
             ScreenTextDetector.requestPermission()
-        }
-        // Loads the recognition model in the background, so the first activation does not wait for it.
-        Task.detached(priority: .utility) {
-            await ScreenTextDetector.warmUp()
         }
     }
 }
