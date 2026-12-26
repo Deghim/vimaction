@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setUpStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "vimaction")
+        item.button?.image = NSImage(systemSymbolName: "v.square", accessibilityDescription: "vimaction")
 
         let menu = NSMenu()
         menu.delegate = self
