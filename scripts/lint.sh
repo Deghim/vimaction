@@ -5,7 +5,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-paths=(Sources Tests Package.swift scripts/make-icon.swift)
+paths=(Sources Tests Package.swift)
 
 if [ "${1:-}" = "--fix" ]; then
   exec swift format format --in-place --recursive "${paths[@]}"
