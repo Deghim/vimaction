@@ -130,6 +130,26 @@ section{grid-template-columns:minmax(0,1fr);padding:56px 0 72px}
 </div>
 </section>
 
+<section aria-labelledby="h-conf">
+<h2 id="h-conf">Ajústalo.</h2>
+<div>
+<p>La configuración está en <code>~/.config/vimaction/config.json</code>. La app la lee al abrirse y, si el archivo no existe, lo crea con los valores predeterminados:</p>
+<pre><code>{
+  "shortcut": "shift+cmd+space",
+  "alphabet": "asdfghjkl",
+  "labelSize": 11
+}</code></pre>
+<table>
+<tbody>
+<tr><th scope="row"><code>shortcut</code></th><td>Atajo: uno o más modificadores (<code>cmd</code>, <code>shift</code>, <code>option</code> o <code>alt</code>, <code>ctrl</code>) y una tecla, unidos con <code>+</code>.</td></tr>
+<tr><th scope="row"><code>alphabet</code></th><td>Al menos 6 letras de la a a la z, sin repetir.</td></tr>
+<tr><th scope="row"><code>labelSize</code></th><td>Tamaño de la etiqueta, de 8 a 32 puntos.</td></tr>
+</tbody>
+</table>
+<p>Después de editar el archivo, cierra la app y vuelve a abrirla. Si un campo no es válido, un aviso lo nombra y se usa su valor predeterminado.</p>
+</div>
+</section>
+
 <section aria-labelledby="h-priv">
 <h2 id="h-priv">Todo se queda en tu Mac.</h2>
 <div>
