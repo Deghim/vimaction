@@ -13,16 +13,43 @@ public struct Modifiers: OptionSet, Hashable, Sendable, Codable {
     public static let command = Modifiers(rawValue: 1 << 3)
 }
 
+/// The modifiers of the shortcut that are still held since it was pressed. They do not count
+/// until each has been let go once, so that a label typed quickly stays a plain label.
+public struct HeldShortcut: Sendable {
+    private var held: Modifiers
+
+    /// - Parameters:
+    ///   - modifiers: those of the shortcut.
+    ///   - down: the ones that are down when the labels are activated.
+    public init(modifiers: Modifiers, down: Modifiers) {
+        held = modifiers.intersection(down)
+    }
+
+    /// Notes which modifiers are down now.
+    public mutating func update(down: Modifiers) {
+        held.formIntersection(down)
+    }
+
+    /// The modifiers of `down` that mean something to a label.
+    public func counted(_ down: Modifiers) -> Modifiers {
+        down.subtracting(held)
+    }
+}
+
 /// A key press identified by its physical key code, independent of the active input method.
 public struct KeyStroke: Hashable, Sendable {
     public let keyCode: UInt16
+    /// The modifiers that count for a label.
     public let modifiers: Modifiers
+    /// The modifiers that are physically down, which is what a shortcut is matched against.
+    public let pressed: Modifiers
     public let isRepeat: Bool
 
-    public init(keyCode: UInt16, modifiers: Modifiers = [], isRepeat: Bool = false) {
+    public init(keyCode: UInt16, modifiers: Modifiers = [], isRepeat: Bool = false, pressed: Modifiers? = nil) {
         self.keyCode = keyCode
         self.modifiers = modifiers
         self.isRepeat = isRepeat
+        self.pressed = pressed ?? modifiers
     }
 
     /// The unshifted character printed on this key of an ANSI keyboard, if it has one.

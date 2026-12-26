@@ -9,6 +9,7 @@ public final class KeyInterceptor {
     private var tap: EventTap?
     private var onKeyDown: (@MainActor (KeyStroke) -> Bool)?
     private var onFailure: (@MainActor () -> Void)?
+    private var heldShortcut = HeldShortcut(modifiers: [], down: [])
     /// Keys whose key-down was swallowed and whose key-up is still to come.
     private var heldKeys = Set<UInt16>()
     private var isDraining = false
@@ -20,19 +21,24 @@ public final class KeyInterceptor {
 
     /// Starts capturing keys. `onKeyDown` returns false to let a key reach the application.
     /// `onFailure` is called when the system turns the tap off for good.
+    /// - Parameter shortcut: the modifiers of the shortcut that led here.
     /// Returns false when the event tap could not be installed.
     @discardableResult
     public func start(
+        shortcut: Modifiers,
         onKeyDown: @escaping @MainActor (KeyStroke) -> Bool,
         onFailure: @escaping @MainActor () -> Void
     ) -> Bool {
         self.onKeyDown = onKeyDown
         self.onFailure = onFailure
+        // They may be up already, so the real state is read.
+        let down = Self.modifiers(from: CGEventSource.flagsState(.combinedSessionState))
+        heldShortcut = HeldShortcut(modifiers: shortcut, down: down)
         isDraining = false
         swallowOnly = nil
         if tap == nil {
             tap = EventTap(
-                types: [.keyDown, .keyUp],
+                types: [.keyDown, .keyUp, .flagsChanged],
                 handler: { [weak self] type, event in self?.handle(type, event) ?? false },
                 onFailure: { [weak self] in self?.onFailure?() }
             )
@@ -56,6 +62,11 @@ public final class KeyInterceptor {
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         // Replayed keys belong to the focused application, not the active mode.
         guard !SyntheticEvent.isOurs(event) else { return false }
+        // Modifiers are only watched, never swallowed.
+        if type == .flagsChanged {
+            heldShortcut.update(down: Self.modifiers(from: event.flags))
+            return false
+        }
         let keyCode = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
 
         if type == .keyUp {
@@ -88,7 +99,10 @@ public final class KeyInterceptor {
         }
 
         heldKeys.insert(keyCode)
-        let swallow = onKeyDown?(KeyStroke(keyCode: keyCode, modifiers: modifiers, isRepeat: isRepeat)) ?? true
+        // A key without a modifier also shows that it was let go.
+        heldShortcut.update(down: modifiers)
+        let stroke = KeyStroke(keyCode: keyCode, modifiers: heldShortcut.counted(modifiers), isRepeat: isRepeat, pressed: modifiers)
+        let swallow = onKeyDown?(stroke) ?? true
         if !swallow {
             heldKeys.remove(keyCode)
             if isDraining, heldKeys.isEmpty {

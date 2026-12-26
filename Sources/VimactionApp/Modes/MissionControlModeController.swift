@@ -50,6 +50,7 @@ final class MissionControlModeController {
     /// Returns false when the keyboard could not be intercepted, in which case nothing was started.
     func start() -> Bool {
         let started = interceptor.start(
+            shortcut: settings.hintShortcut.modifiers,
             onKeyDown: { [weak self] stroke in self?.handle(stroke) ?? false },
             onFailure: onFailure
         )

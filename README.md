@@ -80,6 +80,8 @@ Pulsa **⇧⌘Espacio**, espera a que aparezcan las etiquetas y escribe las letr
 | Otras teclas sin modificadores | No hacen nada ni llegan a la app. |
 | Otros atajos con Comando, Control u Opción | Cierran las etiquetas y llegan a la app. |
 
+Si escribes la etiqueta sin haber soltado todavía las teclas del atajo, esas teclas no cuentan: es un clic normal. Para usarlas como modificador, suéltalas y vuelve a pulsarlas.
+
 Las etiquetas también se cierran solas al cambiar de app o de espacio, al reposar el equipo o las pantallas, al cambiar la configuración de pantallas, al activarse la entrada segura y tras 10 segundos sin escribir.
 
 ![Etiquetas en Ajustes del Sistema](docs/imagenes/ajustes.png)

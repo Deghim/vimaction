@@ -135,6 +135,7 @@ final class HintModeController {
     func start() -> Bool {
         // Keys are swallowed from the first moment so that nothing typed during the query reaches the application.
         let started = interceptor.start(
+            shortcut: settings.hintShortcut.modifiers,
             onKeyDown: { [weak self] stroke in self?.handle(stroke) ?? false },
             onFailure: onFailure
         )

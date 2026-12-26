@@ -39,7 +39,7 @@ public struct Shortcut: Codable, Hashable, Sendable {
     }
 
     public func matches(_ stroke: KeyStroke) -> Bool {
-        stroke.keyCode == keyCode && stroke.modifiers == modifiers
+        stroke.keyCode == keyCode && stroke.pressed == modifiers
     }
 
     /// The modifier symbols followed by the key name, one entry per key.
