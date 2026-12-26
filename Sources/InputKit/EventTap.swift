@@ -11,12 +11,14 @@ public final class EventTap {
 
     private let mask: CGEventMask
     private let handler: Handler
+    private let onFailure: @MainActor () -> Void
     private var port: CFMachPort?
     private var source: CFRunLoopSource?
 
-    public init(types: [CGEventType], handler: @escaping Handler) {
+    public init(types: [CGEventType], handler: @escaping Handler, onFailure: @escaping @MainActor () -> Void) {
         mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
         self.handler = handler
+        self.onFailure = onFailure
     }
 
     /// Installs the tap. Returns false when the system refuses, which happens without the Accessibility permission.
@@ -67,6 +69,7 @@ public final class EventTap {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let port {
                 CGEvent.tapEnable(tap: port, enable: true)
+                if !CGEvent.tapIsEnabled(tap: port) { onFailure() }
             }
             return false
         }

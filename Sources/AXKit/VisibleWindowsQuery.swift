@@ -66,21 +66,19 @@ public enum VisibleWindowsQuery {
     }
 
     /// Everything in `window` that should get a label and is not covered by a window in front.
-    public static func elements(in window: BackgroundWindow, nodeBudget: Int = 1500) -> [ElementSnapshot] {
+    public static func elements(in window: BackgroundWindow, nodeBudget: Int = 1500) -> [FoundElement] {
         let application = AXElement.application(pid: window.pid)
         application.setMessagingTimeout(seconds: 0.25)
-        AppAccessibilityActivator.prepare(
-            application: application, pid: window.pid,
-            bundleURL: NSRunningApplication(processIdentifier: window.pid)?.bundleURL
-        )
+        AccessibilityActivator.prepare(application, pid: window.pid)
         // Reading the role wakes Chromium's accessibility tree.
         _ = try? application.role()
         guard let element = accessibilityWindow(pid: window.pid, frame: window.frame) else { return [] }
 
         let traversal = TreeTraversal(budget: nodeBudget)
         guard let root = try? traversal.visit(element, clip: nil) else { return [] }
-        return traversal.hintableSnapshots(root: root, source: .window).filter { snapshot in
-            window.frame.contains(snapshot.clickPoint) && WindowOcclusion.isVisible(snapshot.clickPoint, behind: window.occluders)
+        return traversal.found(root: root, source: .window).filter { found in
+            let point = found.snapshot.clickPoint
+            return window.frame.contains(point) && WindowOcclusion.isVisible(point, behind: window.occluders)
         }
     }
 

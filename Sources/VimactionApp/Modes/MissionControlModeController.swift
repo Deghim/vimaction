@@ -20,7 +20,8 @@ final class MissionControlModeController {
     private let overlay: OverlayController
     private let interceptor: KeyInterceptor
     private let settings: Settings
-    private let onShortcut: @MainActor (KeyStroke) -> Bool
+    private let onKey: @MainActor (KeyStroke) -> Bool
+    private let onFailure: @MainActor () -> Void
     private let onExit: @MainActor () -> Void
 
     private var pollTask: Task<Void, Never>?
@@ -34,19 +35,25 @@ final class MissionControlModeController {
         overlay: OverlayController,
         interceptor: KeyInterceptor,
         settings: Settings,
-        onShortcut: @escaping @MainActor (KeyStroke) -> Bool,
+        onKey: @escaping @MainActor (KeyStroke) -> Bool,
+        onFailure: @escaping @MainActor () -> Void,
         onExit: @escaping @MainActor () -> Void
     ) {
         self.overlay = overlay
         self.interceptor = interceptor
         self.settings = settings
-        self.onShortcut = onShortcut
+        self.onKey = onKey
+        self.onFailure = onFailure
         self.onExit = onExit
     }
 
     /// Returns false when the keyboard could not be intercepted, in which case nothing was started.
     func start() -> Bool {
-        guard interceptor.start(onKeyDown: { [weak self] stroke in self?.handle(stroke) }) else { return false }
+        let started = interceptor.start(
+            onKeyDown: { [weak self] stroke in self?.handle(stroke) ?? false },
+            onFailure: onFailure
+        )
+        guard started else { return false }
         // Arrow keys and the system's shortcuts stay with Mission Control.
         interceptor.swallowOnly = MissionControlSession.keyCodes
         isActive = true
@@ -111,13 +118,19 @@ final class MissionControlModeController {
         overlay.showHints(zip(labels, found).map { HintItem(label: $0, point: $1.labelPoint) })
     }
 
-    private func handle(_ stroke: KeyStroke) {
-        if onShortcut(stroke) { return }
+    /// Returns false to let the key go on.
+    private func handle(_ stroke: KeyStroke) -> Bool {
+        if onKey(stroke) { return true }
 
         guard var current = session else {
             // Nothing is labelled yet: only leaving makes sense.
-            if stroke.keyCode == KeyCode.escape { leaveOverview() }
-            return
+            if stroke.keyCode == KeyCode.escape {
+                leaveOverview()
+            } else if !stroke.modifiers.isDisjoint(with: [.command, .control, .option]) {
+                stop()
+                return false
+            }
+            return true
         }
         let event = current.handle(stroke)
         session = current
@@ -129,9 +142,13 @@ final class MissionControlModeController {
             open(targets[index])
         case .exit:
             leaveOverview()
+        case .passThrough:
+            stop()
+            return false
         case .rejected, .ignored:
             break
         }
+        return true
     }
 
     private func open(_ target: MissionControlTarget) {

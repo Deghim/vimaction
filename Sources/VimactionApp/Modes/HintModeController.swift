@@ -35,6 +35,8 @@ final class HintModeController {
     /// An element with a label, and what is needed to click it.
     private struct Target {
         let element: ElementSnapshot
+        /// Acts on the element through accessibility. Nil for recognised text.
+        let handle: AXElement?
         /// The application the element belongs to, for label memory.
         let bundleID: String
         /// Set when the element sits in a window that has to come forward before it takes a click.
@@ -47,7 +49,7 @@ final class HintModeController {
     private struct WindowResult {
         let window: BackgroundWindow
         let bundleID: String
-        let elements: [ElementSnapshot]
+        let elements: [FoundElement]
     }
 
     private let log = Logger(subsystem: "io.github.deghim.vimaction", category: "hint")
@@ -62,7 +64,9 @@ final class HintModeController {
     private let hotkeyAt: ContinuousClock.Instant
     private var queryStarted = ContinuousClock.now
     private let target: @MainActor () -> ModeTarget?
-    private let onShortcut: @MainActor (KeyStroke) -> Bool
+    private let activator: AccessibilityActivator
+    private let onKey: @MainActor (KeyStroke) -> Bool
+    private let onFailure: @MainActor () -> Void
     private let onExit: @MainActor () -> Void
 
     private var queryTask: Task<Void, Never>?
@@ -73,7 +77,7 @@ final class HintModeController {
     private var generation = 0
 
     /// The focused window's elements, once known.
-    private var focused: (elements: [ElementSnapshot], pid: pid_t)?
+    private var focused: (elements: [FoundElement], pid: pid_t)?
     /// The background windows of this query, or nil while they are still being listed.
     private var windows: [BackgroundWindow]?
     /// Results by position in `windows`.
@@ -107,8 +111,10 @@ final class HintModeController {
         settings: Settings,
         memory: LabelMemory,
         hotkeyAt: ContinuousClock.Instant,
+        activator: AccessibilityActivator,
         target: @escaping @MainActor () -> ModeTarget?,
-        onShortcut: @escaping @MainActor (KeyStroke) -> Bool,
+        onKey: @escaping @MainActor (KeyStroke) -> Bool,
+        onFailure: @escaping @MainActor () -> Void,
         onExit: @escaping @MainActor () -> Void
     ) {
         self.query = query
@@ -119,16 +125,20 @@ final class HintModeController {
         self.memory = memory
         self.hotkeyAt = hotkeyAt
         self.target = target
-        self.onShortcut = onShortcut
+        self.activator = activator
+        self.onKey = onKey
+        self.onFailure = onFailure
         self.onExit = onExit
     }
 
     /// Returns false when the keyboard could not be intercepted, in which case nothing was started.
     func start() -> Bool {
         // Keys are swallowed from the first moment so that nothing typed during the query reaches the application.
-        guard interceptor.start(onKeyDown: { [weak self] stroke in self?.handle(stroke) }) else {
-            return false
-        }
+        let started = interceptor.start(
+            onKeyDown: { [weak self] stroke in self?.handle(stroke) ?? false },
+            onFailure: onFailure
+        )
+        guard started else { return false }
         isActive = true
         runQuery()
         return true
@@ -139,6 +149,8 @@ final class HintModeController {
         isActive = false
         cancelTasks()
         clearState()
+        let activator = activator
+        Task.detached { activator.restore() }
         overlay.hide()
         interceptor.stop()
         onExit()
@@ -191,12 +203,17 @@ final class HintModeController {
             self.bundleID = application.bundleIdentifier ?? ""
             self.queryBackgroundWindows(focusedPID: pid, generation: generation)
 
-            let found =
-                (try? await query.hintableElements(
-                    pid: pid,
-                    bundleURL: application.bundleURL,
-                    otherPIDs: target.otherPIDs
-                )) ?? []
+            let found: [FoundElement]
+            do {
+                found = try await query.hintableElements(pid: pid, otherPIDs: target.otherPIDs)
+            } catch is CancellationError {
+                return
+            } catch {
+                self.log.error("Query failed: \(error.localizedDescription, privacy: .public)")
+                self.stop()
+                Toast.show("No se pudieron leer los elementos.")
+                return
+            }
             guard !Task.isCancelled, self.isActive, self.generation == generation else { return }
             let elapsed = ContinuousClock.now - started
             self.log.notice("Found \(found.count) elements in \(name, privacy: .public) after \(elapsed.description, privacy: .public)")
@@ -273,7 +290,7 @@ final class HintModeController {
             labelled.formUnion(ready.map(\.0))
             showFirstLabels(focused: focused.elements, nearby: ready.map(\.1))
             guard isActive else { return }
-            detectText(pid: focused.pid, existing: focused.elements)
+            detectText(pid: focused.pid, existing: focused.elements.map(\.snapshot))
             startDeadline(Self.distantDeadline, generation: generation) { $0.distantExpired = true }
         }
 
@@ -297,10 +314,16 @@ final class HintModeController {
         settings.hintAllWindows ? StableLabels.secondaryLead(alphabet: settings.hintAlphabet) : nil
     }
 
-    private func showFirstLabels(focused: [ElementSnapshot], nearby: [WindowResult]) {
-        var found = focused.map { Target(element: $0, bundleID: BackgroundWindows.owner(of: $0, frontmost: bundleID), window: nil) }
+    private func showFirstLabels(focused: [FoundElement], nearby: [WindowResult]) {
+        var found = focused.map {
+            let owner = BackgroundWindows.owner(of: $0.snapshot, frontmost: bundleID)
+            return Target(element: $0.snapshot, handle: $0.handle, bundleID: owner, window: nil)
+        }
         for result in nearby {
-            found.append(contentsOf: result.elements.map { Target(element: $0, bundleID: result.bundleID, window: result.window) })
+            found.append(
+                contentsOf: result.elements.map {
+                    Target(element: $0.snapshot, handle: $0.handle, bundleID: result.bundleID, window: result.window)
+                })
         }
 
         // All labels are generated at once, including a block for detection, so the ones added
@@ -332,7 +355,9 @@ final class HintModeController {
     /// displays, and any on the pointer's display that took too long.
     private func addDistantLabels(_ results: [WindowResult]) {
         let added = results.flatMap { result in
-            result.elements.map { Target(element: $0, bundleID: result.bundleID, window: result.window, isSecondary: true) }
+            result.elements.map {
+                Target(element: $0.snapshot, handle: $0.handle, bundleID: result.bundleID, window: result.window, isSecondary: true)
+            }
         }
         guard !added.isEmpty, let lead = secondaryLead, var current = session else {
             finishIfEmpty()
@@ -359,7 +384,7 @@ final class HintModeController {
 
             Self.detectedCounts[self.bundleID] = extras.count
             // More regions than reserved labels: the rest go without, and the reserve grows next time.
-            let added = extras.prefix(self.reservedLabels.count).map { Target(element: $0, bundleID: self.bundleID, window: nil) }
+            let added = extras.prefix(self.reservedLabels.count).map { Target(element: $0, handle: nil, bundleID: self.bundleID, window: nil) }
             self.visionTask = nil
             guard !added.isEmpty else {
                 self.finishIfEmpty()
@@ -387,17 +412,24 @@ final class HintModeController {
     private func finishIfEmpty() {
         guard targets.isEmpty, visionTask == nil, hasAddedDistantLabels else { return }
         stop()
+        Toast.show("No hay elementos en los que hacer clic.")
     }
 
     // MARK: Keys
 
-    private func handle(_ stroke: KeyStroke) {
-        if onShortcut(stroke) { return }
+    /// Returns false to let the key reach the application.
+    private func handle(_ stroke: KeyStroke) -> Bool {
+        if onKey(stroke) { return true }
 
         guard var current = session else {
             // Still querying: only leaving the mode makes sense.
-            if stroke.keyCode == KeyCode.escape { stop() }
-            return
+            if stroke.keyCode == KeyCode.escape {
+                stop()
+            } else if !stroke.modifiers.isDisjoint(with: [.command, .control, .option]) {
+                stop()
+                return false
+            }
+            return true
         }
 
         let event = current.handle(stroke)
@@ -416,19 +448,24 @@ final class HintModeController {
             perform(action, on: target)
         case .exit:
             stop()
+        case .passThrough:
+            stop()
+            return false
         case .rejected, .ignored:
             break
         }
+        return true
     }
 
     private func perform(_ action: ClickAction, on target: Target) {
         stop()
         let point = target.element.clickPoint
-        guard let window = target.window else { return MouseSynthesizer.perform(action, at: point) }
-        // The window is in the background: it comes forward first, like it would under a real
-        // pointer, and takes the click once it listens.
+        let handle = target.handle
+        let window = target.window
         Task {
-            await BackgroundWindows.bringForward(window)
+            // A window in the background comes forward first, like it would under a real pointer.
+            if let window { await BackgroundWindows.bringForward(window) }
+            if let handle, await Task.detached(operation: { handle.perform(action) }).value { return }
             MouseSynthesizer.perform(action, at: point)
         }
     }

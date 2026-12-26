@@ -9,6 +9,7 @@ import VimactionCore
 /// Walks the accessibility tree below one root and records every visible node.
 final class TreeTraversal {
     struct Node {
+        let element: AXElement
         let role: String
         let frame: CGRect
         let clippedFrame: CGRect
@@ -63,6 +64,7 @@ final class TreeTraversal {
         let index = nodes.count
         nodes.append(
             Node(
+                element: element,
                 role: role,
                 frame: frame,
                 clippedFrame: clipped,
@@ -106,6 +108,7 @@ final class TreeTraversal {
 
         nodes.append(
             Node(
+                element: element,
                 role: role,
                 frame: frame,
                 clippedFrame: clip.intersection(frame),
@@ -148,23 +151,26 @@ final class TreeTraversal {
     }
 
     /// The nodes that should get a label.
-    func hintableSnapshots(root: Int, source: ElementSource) -> [ElementSnapshot] {
+    func found(root: Int, source: ElementSource) -> [FoundElement] {
         let identities = stableIdentities()
         return Hintability.hintableIndices(
             roles: nodes.map(\.role),
             actions: nodes.map(\.actions),
             children: nodes.map(\.children),
             root: root
-        ).map { index in
+        ).map { index -> FoundElement in
             let node = nodes[index]
-            return ElementSnapshot(
-                role: node.role,
-                frame: node.frame,
-                clippedFrame: node.clippedFrame,
-                actions: node.actions,
-                searchText: node.searchText,
-                source: source,
-                stableIdentity: identities[index]
+            return FoundElement(
+                snapshot: ElementSnapshot(
+                    role: node.role,
+                    frame: node.frame,
+                    clippedFrame: node.clippedFrame,
+                    actions: node.actions,
+                    searchText: node.searchText,
+                    source: source,
+                    stableIdentity: identities[index]
+                ),
+                handle: node.element
             )
         }
     }

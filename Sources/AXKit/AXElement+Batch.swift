@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import ApplicationServices
+import VimactionCore
 
 extension AXElement {
     /// Reads several attributes in one cross-process request.
@@ -49,6 +50,22 @@ extension AXElement {
     @discardableResult
     public func setBool(_ value: Bool, for attribute: String) -> Bool {
         AXUIElementSetAttributeValue(raw, attribute as CFString, value as CFBoolean) == .success
+    }
+
+    /// Performs the click through accessibility. False when the mouse has to do it instead.
+    /// Blocking; call it off the main thread.
+    public func perform(_ click: ClickAction) -> Bool {
+        let action: String
+        switch click {
+        case .left: action = kAXPressAction
+        case .right: action = kAXShowMenuAction
+        case .double, .commandLeft: return false
+        }
+        setMessagingTimeout(seconds: 0.5)
+        guard actionNames().contains(action) else { return false }
+        let error = AXUIElementPerformAction(raw, action as CFString)
+        // After a timeout the application may still act on it, so it is never clicked again.
+        return error == .success || error == .cannotComplete
     }
 }
 

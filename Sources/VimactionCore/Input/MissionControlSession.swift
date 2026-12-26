@@ -10,6 +10,8 @@ public enum MissionControlEvent: Equatable, Sendable {
     /// The key would leave no matching label. The prefix is unchanged.
     case rejected
     case exit
+    /// A shortcut: the layer closes and the key goes on.
+    case passThrough
     case ignored
 }
 
@@ -36,6 +38,7 @@ public struct MissionControlSession: Sendable {
         }
         // Auto-repeat would otherwise type a label character many times.
         if stroke.isRepeat { return .ignored }
+        if !stroke.modifiers.isDisjoint(with: [.command, .control, .option]) { return .passThrough }
 
         if stroke.keyCode == KeyCode.delete {
             guard !prefix.isEmpty else { return .ignored }
@@ -43,9 +46,7 @@ public struct MissionControlSession: Sendable {
             return .updated(prefix: prefix)
         }
 
-        guard let character = stroke.character, character.isLetter,
-            stroke.modifiers.isDisjoint(with: [.command, .control, .option])
-        else { return .ignored }
+        guard let character = stroke.character, character.isLetter else { return .ignored }
         let candidate = prefix + character.uppercased()
         let matching = labels.indices.filter { labels[$0].hasPrefix(candidate) }
         guard !matching.isEmpty else { return .rejected }

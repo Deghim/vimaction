@@ -68,4 +68,16 @@ import Testing
         var session = session()
         #expect(session.handle(KeyStroke(keyCode: d, modifiers: modifiers)) == .matched(index: 3, action: action))
     }
+
+    @Test(arguments: [
+        KeyStroke(keyCode: 12, modifiers: .command),  // Command-Q matches no label
+        KeyStroke(keyCode: 1, modifiers: [.command, .shift]),
+        KeyStroke(keyCode: 1, modifiers: .option),
+        KeyStroke(keyCode: KeyCode.tab, modifiers: .command),
+        KeyStroke(keyCode: KeyCode.space, modifiers: .control),
+    ])
+    func aShortcutThatIsNotALabelActionPassesThrough(stroke: KeyStroke) {
+        var session = session()
+        #expect(session.handle(stroke) == .passThrough)
+    }
 }

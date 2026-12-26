@@ -11,6 +11,7 @@ public enum ElementSource: Sendable, Equatable {
     case notification
     case dock
     case vision
+    case menu
 }
 
 /// An immutable description of one on-screen element. Frames use accessibility coordinates:
@@ -69,7 +70,7 @@ public enum Hintability {
         "AXShowMenu", "AXScrollToVisible", "AXShowDefaultUI", "AXShowAlternateUI",
     ]
 
-    static let excludedRoles: Set<String> = ["AXWindow", "AXScrollArea"]
+    static let excludedRoles: Set<String> = ["AXWindow", "AXScrollArea", "AXMenu"]
 
     public static func isActionable(actions: [String]) -> Bool {
         actions.contains { !ignoredActions.contains($0) }

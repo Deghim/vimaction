@@ -7,7 +7,8 @@ import VimactionCore
 @MainActor
 public final class KeyInterceptor {
     private var tap: EventTap?
-    private var onKeyDown: (@MainActor (KeyStroke) -> Void)?
+    private var onKeyDown: (@MainActor (KeyStroke) -> Bool)?
+    private var onFailure: (@MainActor () -> Void)?
     /// Keys whose key-down was swallowed and whose key-up is still to come.
     private var heldKeys = Set<UInt16>()
     private var isDraining = false
@@ -17,16 +18,24 @@ public final class KeyInterceptor {
 
     public init() {}
 
-    /// Starts swallowing keys. Returns false when the event tap could not be installed.
+    /// Starts capturing keys. `onKeyDown` returns false to let a key reach the application.
+    /// `onFailure` is called when the system turns the tap off for good.
+    /// Returns false when the event tap could not be installed.
     @discardableResult
-    public func start(onKeyDown: @escaping @MainActor (KeyStroke) -> Void) -> Bool {
+    public func start(
+        onKeyDown: @escaping @MainActor (KeyStroke) -> Bool,
+        onFailure: @escaping @MainActor () -> Void
+    ) -> Bool {
         self.onKeyDown = onKeyDown
+        self.onFailure = onFailure
         isDraining = false
         swallowOnly = nil
         if tap == nil {
-            tap = EventTap(types: [.keyDown, .keyUp]) { [weak self] type, event in
-                self?.handle(type, event) ?? false
-            }
+            tap = EventTap(
+                types: [.keyDown, .keyUp],
+                handler: { [weak self] type, event in self?.handle(type, event) ?? false },
+                onFailure: { [weak self] in self?.onFailure?() }
+            )
         }
         return tap?.start() ?? false
     }
@@ -35,6 +44,7 @@ public final class KeyInterceptor {
     /// so the target application never sees a key-up without its key-down.
     public func stop() {
         onKeyDown = nil
+        onFailure = nil
         swallowOnly = nil
         if heldKeys.isEmpty {
             tap?.stop()
@@ -66,7 +76,9 @@ public final class KeyInterceptor {
             return isRepeat && heldKeys.contains(keyCode)
         }
 
-        if let swallowOnly, !swallowOnly.contains(keyCode) {
+        let modifiers = Self.modifiers(from: event.flags)
+        // Shortcuts are always reported, so that they can close the layer.
+        if let swallowOnly, !swallowOnly.contains(keyCode), modifiers.isDisjoint(with: [.command, .control, .option]) {
             return false
         }
 
@@ -76,8 +88,15 @@ public final class KeyInterceptor {
         }
 
         heldKeys.insert(keyCode)
-        onKeyDown?(KeyStroke(keyCode: keyCode, modifiers: Self.modifiers(from: event.flags), isRepeat: isRepeat))
-        return true
+        let swallow = onKeyDown?(KeyStroke(keyCode: keyCode, modifiers: modifiers, isRepeat: isRepeat)) ?? true
+        if !swallow {
+            heldKeys.remove(keyCode)
+            if isDraining, heldKeys.isEmpty {
+                isDraining = false
+                tap?.stop()
+            }
+        }
+        return swallow
     }
 
     private static func modifiers(from flags: CGEventFlags) -> Modifiers {

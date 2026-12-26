@@ -5,7 +5,7 @@
 /// Generates the shortest set of hint labels in which no label is a prefix of another,
 /// so a label can fire as soon as its last character is typed.
 public enum HintLabelGenerator {
-    public static let defaultAlphabet = "sadfjklewcmpgh"
+    public static let defaultAlphabet = "asdfghjkl"
     public static let minimumAlphabetSize = 6
 
     /// An alphabet is usable when it has enough distinct characters to keep labels short.
