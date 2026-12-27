@@ -380,13 +380,22 @@ final class HintModeController {
 
     private func perform(_ action: ClickAction, on target: Target) {
         stop()
-        let point = target.element.clickPoint
-        let handle = target.element.clicksWithMouse ? nil : target.handle
+        let element = target.element
+        let handle = target.handle
         let window = target.window
+        let failure = "No se pudo hacer clic."
         Task {
+            // Something that is not there any more is left alone: what took its place must not be clicked.
+            if let handle, await Blocking.run({ handle.isGone }) { return Toast.show(failure) }
             // A window in the background comes forward first, like it would under a real pointer.
-            if let window { await BackgroundWindows.bringForward(window) }
-            if let handle, await Blocking.run({ handle.perform(action) }) { return }
+            var isInFront = true
+            if let window { isInFront = await BackgroundWindows.bringForward(window) }
+            if !element.clicksWithMouse, let handle, await Blocking.run({ handle.perform(action) }) { return }
+            // The element may have moved since it was read.
+            let frame = await Blocking.run({ handle?.currentFrame })
+            guard let point = element.mousePoint(isInFront: isInFront, hasHandle: handle != nil, currentFrame: frame) else {
+                return Toast.show(failure)
+            }
             MouseSynthesizer.perform(action, at: point)
         }
     }

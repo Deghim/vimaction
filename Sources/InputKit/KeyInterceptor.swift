@@ -29,7 +29,7 @@ public final class KeyInterceptor {
     public func prepare() -> Bool {
         if tap == nil {
             tap = EventTap(
-                types: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown],
+                types: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel],
                 handler: { [weak self] type, event in self?.handle(type, event) ?? false },
                 onFailure: { [weak self] in self?.onFailure?() }
             )
@@ -41,7 +41,7 @@ public final class KeyInterceptor {
     /// - Parameters:
     ///   - shortcut: the modifiers of the shortcut that led here.
     ///   - onKeyDown: returns false to let a key reach the application.
-    ///   - onClick: a mouse button went down. The click itself is never swallowed.
+    ///   - onClick: a mouse button went down or something was scrolled. Neither is ever swallowed.
     ///   - onFailure: the system turned the tap off for good.
     public func start(
         shortcut: Modifiers,
@@ -98,6 +98,16 @@ public final class KeyInterceptor {
             return false
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             onClick?()
+            return false
+        case .scrollWheel:
+            // What is under the labels moves, inertia included.
+            let fields: [CGEventField] = [
+                .scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2,
+                .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis2,
+            ]
+            if KeyCapture.isScroll(deltas: fields.map { event.getDoubleValueField($0) }) {
+                onClick?()
+            }
             return false
         case .keyUp:
             // A key that was already down before the mode started belongs to the application.
