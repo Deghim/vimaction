@@ -31,6 +31,8 @@ binary="$(swift build "${build_flags[@]}" --show-bin-path)/vimaction"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/vimaction"
+# Debug entries carry local paths, user name included.
+strip -S "$app/Contents/MacOS/vimaction"
 cp "$root/Resources/Info.plist" "$app/Contents/Info.plist"
 cp "$root/Resources/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 codesign --force --options runtime --sign "$identity" --identifier io.github.deghim.vimaction "$app"
