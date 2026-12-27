@@ -8,7 +8,7 @@ import VimactionCore
 @MainActor
 enum BackgroundWindows {
     /// The longest a window that was brought forward is waited for before it is clicked.
-    private static let settleLimit: Duration = .milliseconds(150)
+    private static let settleLimit: Duration = .milliseconds(400)
     /// The most background windows read in one activation, counted from the front.
     static let limit = 12
 

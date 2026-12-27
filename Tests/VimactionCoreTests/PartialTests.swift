@@ -29,4 +29,14 @@ import Testing
         let later = order.submit("listed late", sameApplication: true)
         #expect(later == "listed late")
     }
+
+    @Test func aVeryDeepTreeStopsAtTheLimitAndKeepsWhatItHas() {
+        var record = TreeRecord<Int>()
+        func walk(_ depth: Int, under parent: Int?) {
+            guard depth < 2000, let index = record.append(depth, under: parent) else { return }
+            walk(depth + 1, under: index)
+        }
+        walk(0, under: nil)
+        #expect(record.values.count == TreeRecord<Int>.maximumDepth)
+    }
 }

@@ -26,6 +26,8 @@ final class HintModeController {
         let element: ElementSnapshot
         /// Acts on the element through accessibility. Nil for recognised text.
         let handle: AXElement?
+        /// The process whose window has to be on top for the mouse to click it.
+        let pid: pid_t
         /// The application the element belongs to, for label memory.
         let bundleID: String
         /// Set when the element sits in a window that has to come forward before it takes a click.
@@ -144,7 +146,7 @@ final class HintModeController {
             if reader.name == "focusedWindow" { frontRank = 1 + index }
             let target: @Sendable (FoundElement) -> Target = { found in
                 let owner = BackgroundWindows.owner(of: found.snapshot, frontmost: bundleID)
-                return Target(element: found.snapshot, handle: found.handle, bundleID: owner, window: nil)
+                return Target(element: found.snapshot, handle: found.handle, pid: pid, bundleID: owner, window: nil)
             }
             gather(reader.name, rank: 1 + index, partial: { reader.partial().map(target) }) { flag in
                 reader.read(flag).map(target)
@@ -180,7 +182,7 @@ final class HintModeController {
         guard !Task.isCancelled, isActive else { return }
         if let recognising { Self.budget.arrived(window: recognising) }
         recognising = nil
-        arrived(elements.map { Target(element: $0, handle: nil, bundleID: bundleID, window: nil) }, rank: 1000)
+        arrived(elements.map { Target(element: $0, handle: nil, pid: pid, bundleID: bundleID, window: nil) }, rank: 1000)
     }
 
     /// Mission Control belongs to no application, so it has labels of its own.
@@ -212,7 +214,7 @@ final class HintModeController {
                     let bundleID = NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier ?? ""
                     let reader = VisibleWindowsQuery.reader(for: window)
                     let target: @Sendable (FoundElement) -> Target = {
-                        Target(element: $0.snapshot, handle: $0.handle, bundleID: bundleID, window: window)
+                        Target(element: $0.snapshot, handle: $0.handle, pid: window.pid, bundleID: bundleID, window: window)
                     }
                     self.gather(
                         "otherWindow \(index)", rank: 100 + index, sameApplication: window.pid == focusedPID,
@@ -383,19 +385,30 @@ final class HintModeController {
         let element = target.element
         let handle = target.handle
         let window = target.window
+        let pid = target.pid
         let failure = "No se pudo hacer clic."
         Task {
             // Something that is not there any more is left alone: what took its place must not be clicked.
             if let handle, await Blocking.run({ handle.isGone }) { return Toast.show(failure) }
             // A window in the background comes forward first, like it would under a real pointer.
-            var isInFront = true
-            if let window { isInFront = await BackgroundWindows.bringForward(window) }
+            var reached = true
+            if let window { reached = await BackgroundWindows.bringForward(window) }
+            let isInFront = reached
+            // A password field may have taken the keyboard meanwhile.
+            guard !SecureInput.isEnabled else { return Toast.show(failure) }
             if !element.clicksWithMouse, let handle, await Blocking.run({ handle.perform(action) }) { return }
-            // The element may have moved since it was read.
-            let frame = await Blocking.run({ handle?.currentFrame })
-            guard let point = element.mousePoint(isInFront: isInFront, hasHandle: handle != nil, currentFrame: frame) else {
-                return Toast.show(failure)
+            // The element may have moved since it was read, and something may now cover it.
+            let point = await Blocking.run { () -> CGPoint? in
+                let point = element.mousePoint(
+                    isInFront: isInFront, hasHandle: handle != nil, currentFrame: handle?.currentFrame,
+                    windowFrame: element.source == .window ? handle?.windowFrame : nil,
+                    displays: AXElementQuery.activeDisplayBounds())
+                guard let point,
+                    SystemPrompts.allowsClick(source: element.source, pid: pid, windows: SystemProcesses.windows(at: point))
+                else { return nil }
+                return point
             }
+            guard let point, !SecureInput.isEnabled else { return Toast.show(failure) }
             MouseSynthesizer.perform(action, at: point)
         }
     }

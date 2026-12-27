@@ -68,7 +68,8 @@ public enum VisibleWindowsQuery {
             else { continue }
             defer { inFront.append(frame) }
 
-            guard frame.width >= minimumSide, frame.height >= minimumSide, !excludedPIDs.contains(pid) else { continue }
+            guard frame.width >= minimumSide, frame.height >= minimumSide, !excludedPIDs.contains(pid), !SystemProcesses.isPrompt(pid: pid)
+            else { continue }
             if pid == focusedPID, let focusedFrame, matches(frame, focusedFrame) { continue }
             guard WindowOcclusion.visibleFraction(of: frame, behind: inFront) >= minimumVisibleFraction else { continue }
             if result.count < limit {

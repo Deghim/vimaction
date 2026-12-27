@@ -129,6 +129,7 @@ public struct AXElementQuery: Sendable {
         for entry in list {
             guard (entry[kCGWindowLayer as String] as? NSNumber)?.intValue == level,
                 let pid = (entry[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != ownPID,
+                !SystemProcesses.isPrompt(pid: pid),
                 let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
                 let frame = CGRect(dictionaryRepresentation: bounds)
             else { continue }

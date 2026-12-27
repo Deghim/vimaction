@@ -88,6 +88,11 @@ extension AXElement {
         let read = values(of: [kAXPositionAttribute, kAXSizeAttribute])
         return AXDecode.frame(position: read[0], size: read[1])
     }
+
+    /// Where the window that holds the element is now. Blocking; call it off the main thread.
+    public var windowFrame: CGRect? {
+        (try? element(of: kAXWindowAttribute))?.currentFrame
+    }
 }
 
 /// Decoders for the raw values returned by accessibility requests.

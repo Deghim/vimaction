@@ -7,6 +7,8 @@ public enum StableLabels {
     /// title, the open document or a banner above it must not make it a different element.
     /// One without text, such as a toolbar icon, is known by its place in the window instead.
     public static func fingerprint(of element: ElementSnapshot) -> String? {
+        // Recognised text can be anything on screen, so nothing is remembered about it.
+        guard element.source != .vision else { return nil }
         // Case and whitespace do not make it a different element.
         let text = element.searchText.lowercased().filter { !$0.isWhitespace }
         if !text.isEmpty { return "\(element.role)|\(text)" }

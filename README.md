@@ -52,6 +52,8 @@ Sin indicar nada, la app se firma ad hoc, y la firma cambia en cada compilación
 
     VIMACTION_SIGN_IDENTITY="Nombre del certificado" scripts/bundle.sh release
 
+La clave de ese certificado es delicada: quien pueda usarla puede firmar otro programa que herede los permisos concedidos a vimaction. Al usarla, elige «Permitir» y no «Permitir siempre», y comprueba en Acceso a Llaveros, en los ajustes de la clave privada, que pida confirmación antes de cada uso. Si no vas a volver a compilar, borra la clave y el certificado una vez instalada la app.
+
 ## Permisos
 
 Se conceden en **Ajustes del Sistema > Privacidad y seguridad**.
@@ -130,8 +132,24 @@ Para leer algunas apps, vimaction les activa `AXManualAccessibility`, que las ap
 Todo se queda en tu Mac. La app no usa la red.
 
 - Las capturas de pantalla se procesan en memoria y no se guardan.
-- Para que un elemento conserve su etiqueta, la app guarda en sus preferencias el identificador de la app, el tipo y el texto (o la posición) de los elementos en los que has hecho clic, y la etiqueta usada. Para borrarlo, sal primero de vimaction y después ejecuta `defaults delete io.github.deghim.vimaction`.
+- Para que un elemento conserve su etiqueta, la app guarda en sus preferencias el identificador de la app, un resumen criptográfico (SHA-256 con una sal aleatoria de tu Mac) del tipo y el texto o la posición de cada elemento en el que has hecho clic, y la etiqueta usada. No guarda el texto, y no recuerda nada del texto reconocido en pantalla. Para borrarlo, sal primero de vimaction y después ejecuta `defaults delete io.github.deghim.vimaction`.
 - El archivo de configuración solo contiene los tres campos de arriba.
+
+## Seguridad
+
+Qué se protege:
+
+- La app se firma con el entorno de ejecución reforzado, que impide que otro programa le inyecte código para usar sus permisos.
+- Antes de hacer clic se comprueba que el elemento siga existiendo, que no se haya ido del lugar donde estaba su etiqueta y que nada de otra app lo tape.
+- No se etiquetan ni se pulsan los avisos de seguridad del sistema, como los que piden tu contraseña o un permiso.
+- El archivo de configuración solo se lee si es un archivo normal de 64 KB como máximo.
+
+Qué no puede impedir ninguna app en macOS:
+
+- Otro programa que se ejecute con tu usuario puede leer y cambiar la configuración y las preferencias de vimaction, o sustituir la app.
+- Una app a la que se le ponen etiquetas decide qué dice de sí misma: sus nombres, sus tipos de elemento y sus posiciones. Puede intentar confundirte dentro de su propia ventana.
+
+vimaction no promete un aislamiento total.
 
 ## Problemas frecuentes
 
@@ -154,6 +172,7 @@ Para ver el registro, incluidos los tiempos de cada fuente:
 - El texto solo se reconoce en la ventana activa y con el nivel rápido de Vision, que puede fallar con letra pequeña. La captura se limita a 2560 x 1440 píxeles en total.
 - Algunas apps dicen haber aceptado una acción de accesibilidad y no hacen nada.
 - La interfaz está solo en español.
+- Los avisos de seguridad del sistema se manejan con el ratón o el teclado, no con etiquetas. Si algo de otra app tapa el elemento, o el elemento se ha movido lejos de su etiqueta, no se hace clic.
 
 ## Compilar y probar
 
