@@ -16,13 +16,57 @@ Para quien quiere usar el Mac sin levantar las manos del teclado, ya sea por com
 
 ## Requisitos
 
-- Mac con Apple silicon.
-- macOS 14 o posterior.
-- Xcode o las herramientas de línea de comandos de Xcode, con Swift 6.
+- Mac con Apple silicon (chip M1 o posterior).
+- macOS 14 o posterior. Solo se ha probado en macOS 26.
+
+## Descargar
+
+**[Descargar vimaction](https://github.com/Deghim/vimaction/releases/latest/download/vimaction.dmg)**
+
+1. Abre el archivo `vimaction.dmg` que has descargado.
+2. Arrastra **vimaction** a la carpeta **Aplicaciones** (en inglés, *Applications*).
+3. Abre vimaction desde la carpeta Aplicaciones y expulsa el disco «vimaction».
+
+### La primera vez, macOS la bloquea
+
+Ocurre porque Apple no ha verificado la app. Haz esto solo si la has descargado de este repositorio:
+
+1. Cierra el aviso **sin** mover la app a la Papelera.
+2. Abre **Ajustes del Sistema > Privacidad y seguridad**.
+3. Baja hasta el mensaje sobre vimaction, pulsa **«Abrir de todos modos»** y confirma.
+
+### Da los permisos
+
+En **Ajustes del Sistema > Privacidad y seguridad**, activa vimaction en:
+
+- **Accesibilidad**, para ver los botones y enlaces de las apps, usar el teclado mientras hay etiquetas y hacer clic. Sin este permiso, la app no funciona.
+- **Grabación de pantalla**, para leer el texto que se ve en la ventana activa y ponerle etiquetas. Las imágenes no salen de tu Mac. Después de activarlo, sal de vimaction y vuelve a abrirla.
+
+La app no aparece en el Dock: es un icono en la barra de menús. Desde ese menú puedes activar «Abrir al iniciar sesión» y salir.
+
+### Actualizar
+
+Descarga la versión nueva y sustituye la anterior en Aplicaciones. Puede que macOS vuelva a pedir los permisos: en ese caso, quita vimaction de la lista con el botón «−» y añádela de nuevo.
+
+### Comprobar la descarga (opcional)
+
+Sirve para saber que el archivo se ha descargado entero y sin cambios. Descarga también [vimaction.dmg.sha256](https://github.com/Deghim/vimaction/releases/latest/download/vimaction.dmg.sha256) en la misma carpeta, abre la app Terminal y escribe:
+
+    cd ~/Downloads && shasum -a 256 -c vimaction.dmg.sha256
+
+Si todo está bien, responde `vimaction.dmg: OK`. No demuestra quién hizo el archivo: los dos vienen del mismo sitio.
+
+### Desinstalar
+
+1. En el menú de vimaction, desactiva «Abrir al iniciar sesión» y elige «Salir de vimaction».
+2. Mueve vimaction de la carpeta Aplicaciones a la Papelera.
+3. Borra la configuración: en el Finder, elige **Ir > Ir a la carpeta**, escribe `~/.config` y mueve la carpeta `vimaction` a la Papelera.
+4. Borra las etiquetas recordadas: abre la app Terminal y escribe `defaults delete io.github.deghim.vimaction`.
+5. En **Ajustes del Sistema > Privacidad y seguridad**, quita vimaction de **Accesibilidad** y de **Grabación de pantalla** con el botón «−».
 
 ## Instalación desde el código fuente
 
-No hay ninguna descarga publicada: hay que compilar la app.
+Además de lo anterior, necesitas Xcode o las herramientas de línea de comandos de Xcode, con Swift 6.
 
 1. Instala las herramientas de línea de comandos, si no las tienes:
 
