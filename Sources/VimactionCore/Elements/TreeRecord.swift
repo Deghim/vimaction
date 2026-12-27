@@ -25,3 +25,19 @@ public struct TreeRecord<Value: Sendable>: Sendable {
         return index
     }
 }
+
+/// Looks up a tree from one of its nodes.
+public enum Ancestors {
+    /// The nearest node above `node` that matches, at most `limit` levels up. Nil when there is none.
+    public static func first<Node>(
+        above node: Node, limit: Int, parent: (Node) throws -> Node?, matches: (Node) throws -> Bool
+    ) rethrows -> Node? {
+        var current = node
+        for _ in 0..<limit {
+            guard let next = try parent(current) else { return nil }
+            if try matches(next) { return next }
+            current = next
+        }
+        return nil
+    }
+}

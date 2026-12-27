@@ -216,6 +216,7 @@ Para ver el registro, incluidos los tiempos de cada fuente:
 - El texto solo se reconoce en la ventana activa y con el nivel rápido de Vision, que puede fallar con letra pequeña. La captura se limita a 2560 x 1440 píxeles en total.
 - Algunas apps dicen haber aceptado una acción de accesibilidad y no hacen nada.
 - La interfaz está solo en español.
+- En paneles muy grandes, como algunos de abrir o guardar, los botones de abajo pueden quedarse sin etiqueta la primera vez.
 - Los avisos de seguridad del sistema se manejan con el ratón o el teclado, no con etiquetas. El clic con el ratón no se hace si la ventana de otra app tapa el elemento o si este se ha movido lejos de su etiqueta, pero no se detecta una notificación ni el Dock por encima. Del texto reconocido solo se comprueba su ventana, no su contenido.
 
 ## Compilar y probar

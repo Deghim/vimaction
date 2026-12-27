@@ -46,6 +46,15 @@ import Testing
         #expect(isDropped)
     }
 
+    @Test func findsTheNearestMatchingAncestorWithinTheLimit() {
+        let parent: (Int) -> Int? = { $0 > 0 ? $0 - 1 : nil }
+        #expect(Ancestors.first(above: 10, limit: 200, parent: parent, matches: { $0 == 2 || $0 == 1 }) == 2)
+        #expect(Ancestors.first(above: 10, limit: 3, parent: parent, matches: { $0 == 2 }) == nil)
+        #expect(Ancestors.first(above: 10, limit: 200, parent: parent, matches: { $0 == 99 }) == nil)
+        // A tree that loops on itself still ends.
+        #expect(Ancestors.first(above: 1, limit: 200, parent: { $0 }, matches: { $0 == 2 }) == nil)
+    }
+
     @Test func aVeryDeepTreeStopsAtTheLimitAndKeepsWhatItHas() {
         var record = TreeRecord<Int>()
         func walk(_ depth: Int, under parent: Int?) {
