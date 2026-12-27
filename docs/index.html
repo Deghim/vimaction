@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>vimaction: haz clic en tu Mac con el teclado</title>
+<meta name="description" content="App nativa de macOS para hacer clic en cualquier elemento visible escribiendo las letras de su etiqueta.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23121214'/%3E%3Cpath d='M4 4l4 8 4-8' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{background:#f4f4f1;color:#121214}
+body{margin:0;font:18px/1.55 system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;background:#f4f4f1}
+.wrap{max-width:1248px;margin:0 auto;padding:0 clamp(20px,4vw,24px)}
+h1,h2{margin:0;font-weight:800;letter-spacing:-.035em;line-height:1.02;text-wrap:balance}
+h1{font-size:clamp(40px,6.4vw,88px);max-width:13em}
+h2{font-size:clamp(32px,3.6vw,52px)}
+p{margin:0 0 24px;max-width:36em}
+a{color:inherit;text-underline-offset:3px}
+a,button{position:relative}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid #121214;outline-offset:3px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:14px 22px;padding-top:24px;font-size:15px}
+.brand{margin-right:auto;font-weight:800}
+code{overflow-wrap:anywhere}
+.bar nav{display:flex;gap:22px}
+.bar nav a,.quiet{padding:12px 0;text-decoration:none}
+.quiet{margin-left:auto;border:0;background:none;color:#55555a}
+.btn{display:inline-block;padding:14px 24px;border:2px solid #121214;border-radius:8px;background:none;font-weight:700;line-height:1.2;text-decoration:none}
+.btn.solid{background:#121214;color:#fff}
+.mark{display:flex;align-items:flex-end;margin:32px 0 48px;font-weight:800}
+.mark svg{display:block;width:100%;height:auto;overflow:visible;fill:currentColor}
+.mark>svg,.letter{min-width:0;flex-basis:0}
+.letter{display:block;padding:0;border:0;background:none}
+.letter .lb{top:58%;left:50%;transform:translate(-50%,-50%);padding:.25em .35em;border-radius:.3em;font-size:clamp(15px,3.2vw,34px)}
+.hero{padding-bottom:112px}
+.hero p{font-size:clamp(20px,2vw,26px);margin-top:32px}
+.actions{display:flex;flex-wrap:wrap;gap:28px;margin:40px 0 32px}
+.note{color:#55555a;font-size:16px}
+section{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:32px;border-top:2px solid #121214;padding:80px 0 104px}
+.lb{position:absolute;top:-11px;left:-8px;z-index:2;padding:4px 6px;border:1px solid #ffffff59;border-radius:5px;color:#fff;font:700 14px/1 system-ui,-apple-system,sans-serif;letter-spacing:0;text-shadow:0 0 2px #0008;box-shadow:0 1px 3px #0004;white-space:nowrap;user-select:none;text-decoration:none}
+.lb i{font-style:normal;opacity:.45}
+.press{outline:3px solid #121214;outline-offset:2px;transform:scale(.95)}
+a,button{transition:transform .1s}
+.win{background:#fff;border:1px solid #c9c9c4;border-radius:12px}
+.top{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid #deded9}
+.top i{width:12px;height:12px;border-radius:50%;background:#c9c9c4}
+.top b{margin-left:12px;font-size:15px}
+.cols{display:grid;grid-template-columns:170px minmax(0,1fr)}
+.side{display:flex;flex-direction:column;gap:16px;padding:24px 20px;border-right:1px solid #deded9}
+.side button{padding:6px 10px;border:0;border-radius:6px;background:none;text-align:left;font-size:15px}
+.side button[aria-current=true]{background:#e6e6e1;font-weight:700}
+.files{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:24px;align-content:start;min-height:260px;padding:28px 24px}
+.file{display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 4px;border:0;border-radius:8px;background:none;font-size:14px;overflow-wrap:anywhere}
+.file[aria-pressed=true]{background:#121214;color:#fff}
+.ic{width:44px;height:54px;border:2px solid currentColor;border-radius:4px}
+.ic.dir{width:58px;height:42px;margin:9px 0 3px;position:relative;background:currentColor}
+.ic.dir::before{content:"";position:absolute;left:-2px;top:-9px;width:26px;height:9px;border-radius:4px 4px 0 0;background:currentColor}
+.menu{display:flex;flex-wrap:wrap;gap:20px;padding:20px 24px;border-top:1px solid #deded9}
+.menu button{padding:6px 14px;border:1px solid #121214;border-radius:6px;background:#fff;font-size:15px}
+.status{max-width:none;margin:0;padding:10px 16px;border-top:1px solid #deded9;font-size:14px;color:#55555a}
+table{width:100%;border-collapse:collapse;margin-bottom:8px}
+th,td{padding:14px 12px 14px 0;border-bottom:1px solid #c9c9c4;text-align:left;vertical-align:top}
+th{width:45%;font-weight:700}
+pre{margin:0 0 24px;padding:24px;border-radius:8px;background:#121214;color:#f4f4f1;font:15px/1.8 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+ul{margin:0;padding-left:20px}
+li{margin-bottom:10px}
+kbd{display:inline-block;min-width:1.9em;margin-right:4px;padding:1px 8px;border:1px solid #121214;border-bottom-width:3px;border-radius:6px;background:#fff;font:600 15px/1.5 system-ui,-apple-system,sans-serif;text-align:center}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chips b{padding:4px 7px;border-radius:5px;color:#fff;font:700 14px/1 system-ui,-apple-system,sans-serif;text-shadow:0 0 2px #0008}
+footer .lb{position:static;display:inline-block;margin-right:4px;vertical-align:middle}
+footer{border-top:2px solid #121214;padding:40px 0 64px;font-size:16px;line-height:2.4}
+.t{display:none}
+@media (hover:none) and (pointer:coarse){.k{display:none}.t{display:inline}}
+@media (max-width:800px){
+section{grid-template-columns:minmax(0,1fr);padding:56px 0 72px}
+.hero{padding-bottom:72px}
+.cols{grid-template-columns:minmax(0,1fr)}
+.side{flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid #deded9}
+}
+@media (prefers-reduced-motion:reduce){a,button{transition:none}.press{transform:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="bar">
+<span class="brand">vimaction</span>
+<nav aria-label="Principal">
+<a href="#uso">Uso</a>
+<a href="#config">Configuración</a>
+<a href="https://github.com/Deghim/vimaction">GitHub</a>
+</nav>
+<button type="button" class="quiet" id="toggle" hidden><span id="toggle-text">Ocultar etiquetas</span><span class="k" id="toggle-key"> (Esc)</span></button>
+</header>
+<main>
+<div class="hero">
+<div class="mark">
+<svg style="flex-grow:122" viewBox="0 0 122 208" aria-hidden="true"><text x="-4.5" y="200" font-size="230" textLength="131" lengthAdjust="spacingAndGlyphs">v</text></svg>
+<button type="button" class="letter" style="flex-grow:53" aria-label="Colorear la primera letra i" aria-pressed="false"><svg viewBox="0 0 53 208" aria-hidden="true"><text x="-4.5" y="200" font-size="230" textLength="62" lengthAdjust="spacingAndGlyphs">i</text></svg></button>
+<svg style="flex-grow:191" viewBox="0 0 191 208" aria-hidden="true"><text x="-4.5" y="200" font-size="230" textLength="200" lengthAdjust="spacingAndGlyphs">m</text></svg>
+<button type="button" class="letter" style="flex-grow:120" aria-label="Colorear la letra a" aria-pressed="false"><svg viewBox="0 0 120 208" aria-hidden="true"><text x="-4.5" y="200" font-size="230" textLength="129" lengthAdjust="spacingAndGlyphs">a</text></svg></button>
+<svg style="flex-grow:122" viewBox="0 0 122 208" aria-hidden="true"><text x="-4.5" y="200" font-size="230" textLength="131" lengthAdjust="spacingAndGlyphs">c</text></svg>
+<svg style="flex-grow:81" viewBox="0 0 81 208" aria-hidden="true"><text x="-4.5" y="200" font-size="230" textLength="90" lengthAdjust="spacingAndGlyphs">t</text></svg>
+<button type="button" class="letter" style="flex-grow:53" aria-label="Colorear la segunda letra i" aria-pressed="false"><svg viewBox="0 0 53 208" aria-hidden="true"><text x="-4.5" y="200" font-size="230" textLength="62" lengthAdjust="spacingAndGlyphs">i</text></svg></button>
+<svg style="flex-grow:129" viewBox="0 0 129 208" aria-hidden="true"><text x="-4.5" y="200" font-size="230" textLength="138" lengthAdjust="spacingAndGlyphs">o</text></svg>
+<svg style="flex-grow:131" viewBox="0 0 131 208" aria-hidden="true"><text x="-4.5" y="200" font-size="230" textLength="140" lengthAdjust="spacingAndGlyphs">n</text></svg>
+</div>
+<h1>Haz clic en todo tu Mac sin soltar el teclado.</h1>
+<p>vimaction pone letras sobre los elementos en los que puedes hacer clic. Escribe las letras y listo.</p>
+<div class="actions">
+<a class="btn solid" href="https://github.com/Deghim/vimaction">Ver el código</a>
+<a class="btn" href="#uso">Cómo se usa</a>
+</div>
+<p class="note" id="hint" hidden><span class="k">Esta página se usa igual: escribe las letras de cualquier etiqueta.</span><span class="t">En una pantalla táctil, toca las etiquetas.</span></p>
+<noscript><p class="note">Activa JavaScript para probar las etiquetas y la demostración.</p></noscript>
+</div>
+
+<section aria-labelledby="h-demo">
+<h2 id="h-demo">Pruébalo aquí.</h2>
+<div>
+<p><span class="k">Escribe la etiqueta de una carpeta o de un archivo. Con Mayúsculas en la última letra se abre su menú contextual. Retroceso borra una letra y Esc oculta las etiquetas.</span><span class="t">Toca una etiqueta para elegir una carpeta o un archivo.</span></p>
+<div class="win" id="finder">
+<div class="top"><i></i><i></i><i></i><b id="folder">Documentos</b></div>
+<div class="cols">
+<div class="side">
+<button type="button" data-p="Recientes">Recientes</button>
+<button type="button" data-p="Documentos">Documentos</button>
+<button type="button" data-p="Descargas">Descargas</button>
+<button type="button" data-p="Proyectos">Proyectos</button>
+</div>
+<div class="files" id="files"></div>
+</div>
+<div class="menu" id="menu" role="group" aria-label="Menú contextual" hidden>
+<button type="button" data-a="open">Abrir</button>
+<button type="button" data-a="info">Obtener información</button>
+<button type="button" data-a="copy">Copiar</button>
+</div>
+<p class="status" id="status" role="status">Demostración: no toca tus archivos.</p>
+</div>
+</div>
+</section>
+
+<section id="uso" aria-labelledby="h-uso">
+<h2 id="h-uso">Cómo se usa.</h2>
+<div>
+<p>Pulsa <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Espacio</kbd> y escribe las letras de la etiqueta. La tecla que mantengas en la última letra elige la acción.</p>
+<table>
+<tbody>
+<tr><th scope="row">Sin modificador</th><td>Clic</td></tr>
+<tr><th scope="row"><kbd>⇧</kbd> Mayúsculas</th><td>Clic derecho</td></tr>
+<tr><th scope="row"><kbd>⌘</kbd> Comando</th><td>Doble clic</td></tr>
+<tr><th scope="row"><kbd>⌃</kbd> Control</th><td>Comando + clic</td></tr>
+<tr><th scope="row"><kbd>Retroceso</kbd></th><td>Borra la última letra</td></tr>
+<tr><th scope="row"><kbd>Esc</kbd></th><td>Sale sin hacer clic</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section id="config" aria-labelledby="h-conf">
+<h2 id="h-conf">Ajústalo.</h2>
+<div>
+<p>La configuración está en <code>~/.config/vimaction/config.json</code>. La app la lee al abrirse y, si el archivo no existe, lo crea con los valores predeterminados:</p>
+<pre><code>{
+  "shortcut": "shift+cmd+space",
+  "alphabet": "asdfghjkl",
+  "labelSize": 11
+}</code></pre>
+<table>
+<tbody>
+<tr><th scope="row"><code>shortcut</code></th><td>Atajo: uno o más modificadores (<code>cmd</code>, <code>shift</code>, <code>option</code> o <code>alt</code>, <code>ctrl</code>) y una tecla, unidos con <code>+</code>. Debe incluir <code>cmd</code>, <code>option</code> o <code>ctrl</code>; <code>shift</code> solo no basta. La tecla puede ser una letra, un número, un signo, <code>space</code>, <code>return</code> o <code>tab</code>.</td></tr>
+<tr><th scope="row"><code>alphabet</code></th><td>Al menos 6 letras de la a a la z, sin repetir.<span class="chips" aria-hidden="true"><b style="background:#0899bf">A</b><b style="background:#0899bf">S</b><b style="background:#ed4799">D</b><b style="background:#0fa678">F</b><b style="background:#0899bf">G</b><b style="background:#3b82f5">H</b><b style="background:#ed4799">J</b><b style="background:#f57317">K</b><b style="background:#0fa678">L</b></span></td></tr>
+<tr><th scope="row"><code>labelSize</code></th><td>Tamaño de la etiqueta, de 8 a 32 puntos.</td></tr>
+</tbody>
+</table>
+<p>Después de editar el archivo, cierra la app y vuelve a abrirla. Si un campo no es válido, un aviso lo nombra y se usa su valor predeterminado.</p>
+</div>
+</section>
+
+<section aria-labelledby="h-priv">
+<h2 id="h-priv">Todo se queda en tu Mac.</h2>
+<div>
+<p>vimaction no usa la red. El texto en pantalla se reconoce en el propio equipo, y las etiquetas que la app recuerda se guardan en sus preferencias, en tu Mac.</p>
+</div>
+</section>
+
+<section aria-labelledby="h-build">
+<h2 id="h-build">Compílalo tú.</h2>
+<div>
+<p>Todavía no hay una versión para descargar. Necesitas macOS 14 o posterior, un Mac con Apple silicon y Swift 6 (incluido en Xcode 16).</p>
+<pre><code>git clone https://github.com/Deghim/vimaction.git
+cd vimaction
+scripts/bundle.sh release
+open build/vimaction.app</code></pre>
+<p>La primera vez, concede en Ajustes del Sistema el permiso de Accesibilidad y, para etiquetar el texto en pantalla, el de Grabación de pantalla.</p>
+</div>
+</section>
+
+<section aria-labelledby="h-lim">
+<h2 id="h-lim">Límites conocidos.</h2>
+<ul>
+<li>Solo funciona en macOS 14 o posterior con Apple silicon.</li>
+<li>Con la firma ad hoc, que es la predeterminada, macOS vuelve a pedir los permisos tras cada compilación.</li>
+<li>Las letras se leen según su posición en un teclado QWERTY ANSI.</li>
+<li>Mientras un campo de contraseña esté activo, el modo no se activa.</li>
+<li>Sin el permiso de Grabación de pantalla, no se etiqueta el texto en pantalla.</li>
+<li>Se etiquetan como máximo 12 ventanas en segundo plano.</li>
+</ul>
+</section>
+
+</main>
+<footer>Versión modificada de <a href="https://github.com/hodgekou/keyfari">Keyfari</a>, de <a href="https://github.com/hodgekou">hodgekou</a>. <a href="https://github.com/Deghim/vimaction/blob/main/LICENSE">Licencia GPL-3.0</a>. El generador de etiquetas deriva de <a href="https://github.com/nchudleigh/vimac">Vimac</a>, de Dexter Leng (GPL-3.0).</footer>
+</div>
+<script>
+(()=>{
+'use strict';
+const ALPHABET='asdfghjkl';
+const COLORS=['#3b82f5','#8c5cf5','#ed4799','#f57317','#0fa678','#0899bf'];
+const DIRS=['Facturas','vimaction','web'];
+const PLACES={
+Recientes:['informe.pdf','foto.png','ideas.md'],
+Documentos:['Facturas','notas.txt','informe.pdf'],
+Descargas:['foto.png','manual.pdf','archivo.zip'],
+Proyectos:['vimaction','web','ideas.md']
+};
+const $=id=>document.getElementById(id);
+const finder=$('finder'),files=$('files'),menu=$('menu'),status=$('status'),toggle=$('toggle');
+const still=matchMedia('(prefers-reduced-motion: reduce)');
+let on=true,prefix='',items=[],menuFor=null;
+
+// Same algorithm as the app: shortest labels, none a prefix of another.
+function makeLabels(count){
+  const labels=[''];
+  let offset=0;
+  while(labels.length-offset<count||labels.length===1){
+    const label=labels[offset++];
+    for(const c of ALPHABET)labels.push(c+label);
+  }
+  return labels.slice(offset,offset+count).sort().map(l=>[...l].reverse().join('').toUpperCase());
+}
+
+function relabel(){
+  document.querySelectorAll('.lb').forEach(e=>e.remove());
+  prefix='';
+  items=[];
+  if(!on)return;
+  // What matters comes first, so it gets the one-letter labels.
+  const rank=el=>el.matches('.file,.letter,.solid')?0:1;
+  const list=[...(menuFor?menu:document).querySelectorAll('a[href],button')].filter(e=>!e.closest('[hidden]')).sort((a,b)=>rank(a)-rank(b));
+  const labels=makeLabels(list.length).sort((a,b)=>a.length-b.length);
+  items=list.map((el,i)=>{
+    const tag=document.createElement('span');
+    tag.className='lb';
+    tag.setAttribute('aria-hidden','true');
+    tag.textContent=labels[i];
+    tag.style.background=COLORS[labels[i].charCodeAt(0)%6];
+    el.dataset.c=tag.style.background;
+    // In running text the label goes before the word instead of over it.
+    if(el.closest('footer'))el.prepend(tag);
+    else el.append(tag);
+    return{el,tag,label:labels[i]};
+  });
+}
+
+function paint(){
+  for(const{tag,label}of items){
+    const match=label.startsWith(prefix);
+    tag.style.visibility=match?'':'hidden';
+    const typed=document.createElement('i');
+    typed.textContent=match?prefix:'';
+    tag.replaceChildren(typed,label.slice(typed.textContent.length));
+  }
+}
+
+function setOn(value){
+  on=value;
+  $('toggle-text').textContent=on?'Ocultar etiquetas':'Mostrar etiquetas';
+  $('toggle-key').textContent=on?' (Esc)':' (F)';
+  $('hint').hidden=!on;
+  relabel();
+}
+
+function show(place){
+  $('folder').textContent=place;
+  finder.querySelectorAll('[data-p]').forEach(b=>b.setAttribute('aria-current',b.dataset.p===place));
+  files.replaceChildren(...PLACES[place].map(name=>{
+    const b=document.createElement('button');
+    b.type='button';
+    b.className='file';
+    b.dataset.n=name;
+    b.setAttribute('aria-pressed','false');
+    const icon=document.createElement('span');
+    icon.className=DIRS.includes(name)?'ic dir':'ic';
+    icon.setAttribute('aria-hidden','true');
+    b.append(icon,name);
+    return b;
+  }));
+}
+
+function select(file){
+  files.querySelectorAll('[data-n]').forEach(b=>b.setAttribute('aria-pressed',b===file));
+}
+
+function openMenu(file){
+  select(file);
+  menuFor=file;
+  menu.hidden=false;
+  status.textContent='Menú contextual de «'+file.dataset.n+'».';
+  relabel();
+  const first=menu.querySelector('button');
+  first.focus({preventScroll:true});
+  first.scrollIntoView({block:'nearest'});
+}
+
+function closeMenu(){
+  if(!menuFor)return;
+  const file=menuFor,hadFocus=menu.contains(document.activeElement);
+  menuFor=null;
+  menu.hidden=true;
+  if(hadFocus)file.focus({preventScroll:true});
+  relabel();
+}
+
+function fire(el,shift){
+  prefix='';
+  paint();
+  el.scrollIntoView({block:'nearest'});
+  el.classList.add('press');
+  setTimeout(()=>{
+    el.classList.remove('press');
+    if(shift&&el.dataset.n)openMenu(el);
+    else el.click();
+  },still.matches?0:120);
+}
+
+document.addEventListener('click',e=>{
+  if(prefix){prefix='';paint();}
+  const b=e.target.closest('button');
+  if(b===toggle){closeMenu();setOn(!on);return;}
+  if(menuFor){
+    if(b&&b.dataset.a){
+      const name=menuFor.dataset.n;
+      status.textContent={
+        open:'Abriste «'+name+'».',
+        info:'«'+name+'» es '+(DIRS.includes(name)?'una carpeta':'un archivo')+'.',
+        copy:'Copiaste «'+name+'».'
+      }[b.dataset.a];
+    }
+    closeMenu();
+    if(b&&b.dataset.a)return;
+  }
+  if(!b)return;
+  if(b.classList.contains('letter')){
+    const painted=b.getAttribute('aria-pressed')!=='true';
+    b.setAttribute('aria-pressed',painted);
+    b.style.color=painted?b.dataset.c:'';
+  }else if(b.dataset.p){
+    show(b.dataset.p);
+    status.textContent='Carpeta «'+b.dataset.p+'».';
+    relabel();
+  }else if(b.dataset.n){
+    select(b);
+    status.textContent='Clic en «'+b.dataset.n+'».';
+  }
+});
+
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||e.defaultPrevented)return;
+  if(e.target.closest&&e.target.closest('input,textarea,select,[contenteditable]'))return;
+  if(e.key==='Escape'){
+    if(menuFor){e.preventDefault();closeMenu();}
+    else if(on){e.preventDefault();setOn(false);}
+    return;
+  }
+  const key=e.key.toLowerCase();
+  if(!on){
+    if(key==='f'&&!e.repeat){e.preventDefault();setOn(true);}
+    return;
+  }
+  if(e.key==='Backspace'){
+    if(prefix){e.preventDefault();prefix=prefix.slice(0,-1);paint();}
+    return;
+  }
+  if(key.length!==1||!ALPHABET.includes(key))return;
+  e.preventDefault();
+  if(e.repeat)return;
+  const next=prefix+key.toUpperCase();
+  const matching=items.filter(i=>i.label.startsWith(next));
+  if(!matching.length)return;
+  const exact=matching.find(i=>i.label===next);
+  if(exact)fire(exact.el,e.shiftKey);
+  else{prefix=next;paint();}
+});
+
+show('Documentos');
+toggle.hidden=false;
+setOn(true);
+})();
+</script>
+</body>
+</html>
