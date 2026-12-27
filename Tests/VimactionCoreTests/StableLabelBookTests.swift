@@ -60,7 +60,6 @@ import Testing
         #expect(labels[0] == "S")
         // The same text in another application has no remembered label.
         #expect(labels[1] != "S")
-        #expect(book.assign(to: elements, bundleIDs: [terminal, terminal], alphabet: "sdfj", reserve: 4).count == 6)
     }
 
     @Test func dropsTheEntriesUnusedLongest() {

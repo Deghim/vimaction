@@ -11,6 +11,7 @@ public enum ElementSource: Sendable, Equatable {
     case notification
     case dock
     case vision
+    case menu
 }
 
 /// An immutable description of one on-screen element. Frames use accessibility coordinates:
@@ -61,6 +62,12 @@ public struct ElementSnapshot: Sendable, Equatable {
         }
         return CGPoint(x: clippedFrame.midX, y: clippedFrame.midY)
     }
+
+    /// The items of open menus accept an accessibility press and then do nothing, so they
+    /// are clicked with the mouse.
+    public var clicksWithMouse: Bool {
+        source == .menu || role == "AXMenuItem"
+    }
 }
 
 public enum Hintability {
@@ -69,7 +76,12 @@ public enum Hintability {
         "AXShowMenu", "AXScrollToVisible", "AXShowDefaultUI", "AXShowAlternateUI",
     ]
 
-    static let excludedRoles: Set<String> = ["AXWindow", "AXScrollArea"]
+    static let excludedRoles: Set<String> = ["AXWindow", "AXScrollArea", "AXMenu"]
+
+    /// Whether elements of this role never get a label, whatever actions they have.
+    public static func isExcluded(role: String) -> Bool {
+        excludedRoles.contains(role)
+    }
 
     public static func isActionable(actions: [String]) -> Bool {
         actions.contains { !ignoredActions.contains($0) }

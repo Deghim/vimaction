@@ -4,400 +4,353 @@ import AXKit
 import AppKit
 import InputKit
 import OverlayKit
+import ScreenVision
 import VimactionCore
 import os
 
-/// The application a mode acts on.
-struct ModeTarget {
-    let application: NSRunningApplication
-    /// Every other running application, searched for menu bar extras.
-    let otherPIDs: [pid_t]
-}
-
-/// Runs one activation of label click mode: query, show labels, read keys, click.
+/// Runs one activation of label click mode: read every source at once, show all the labels
+/// together, read keys, click.
 ///
-/// The focused window comes first. With `hintAllWindows` on, the other visible windows are read
-/// alongside it: those on the display under the pointer share the short labels and appear
-/// together with the focused window, the rest follow with longer labels of their own.
+/// The labels appear once, `deadline` after the shortcut at the latest. A source that has not
+/// answered by then gets no labels.
 @MainActor
 final class HintModeController {
-    /// How long the first labels wait for the other windows on the pointer's display once the
-    /// focused window is known. A window that takes longer joins the later ones.
-    private static let nearbyDeadline: Duration = .milliseconds(300)
-    /// How long the windows on other displays may take before they go without labels.
-    private static let distantDeadline: Duration = .milliseconds(2500)
-
-    /// How many text regions detection found last time, per application. It sizes the block of
-    /// labels set aside for detection, which has to be decided before detection finishes.
-    private static var detectedCounts: [String: Int] = [:]
-    private static let defaultReserve = 40
+    /// The labels appear this long after the shortcut at the latest. Drawing takes the rest of 150 ms.
+    private static let deadline: Duration = .milliseconds(130)
+    /// The front window is where the user is looking, so it may use the time drawing leaves.
+    private static let frontDeadline: Duration = .milliseconds(140)
+    private static var budget = RecognitionBudget()
 
     /// An element with a label, and what is needed to click it.
-    private struct Target {
+    private struct Target: Sendable {
         let element: ElementSnapshot
+        /// Acts on the element through accessibility. Nil for recognised text.
+        let handle: AXElement?
         /// The application the element belongs to, for label memory.
         let bundleID: String
         /// Set when the element sits in a window that has to come forward before it takes a click.
         let window: BackgroundWindow?
-        /// Whether its label came from the block for later windows, which is not remembered.
-        var isSecondary = false
     }
 
-    /// What one background window turned out to hold.
-    private struct WindowResult {
-        let window: BackgroundWindow
-        let bundleID: String
-        let elements: [ElementSnapshot]
-    }
-
-    private let log = Logger(subsystem: "io.github.deghim.vimaction", category: "hint")
     private let latency = Logger(subsystem: "io.github.deghim.vimaction", category: "latency")
-    private let query: any ElementQuerying
-    private let vision: VisionAugmenter
+    private let signposter = OSSignposter(subsystem: "io.github.deghim.vimaction", category: "latency")
+    private let application: NSRunningApplication
     private let overlay: OverlayController
     private let interceptor: KeyInterceptor
     private let settings: Settings
     private let memory: LabelMemory
-    /// When the shortcut was pressed, the origin of the latency log.
+    /// When the shortcut was pressed: the origin of the deadline and of the latency log.
     private let hotkeyAt: ContinuousClock.Instant
-    private var queryStarted = ContinuousClock.now
-    private let target: @MainActor () -> ModeTarget?
-    private let onShortcut: @MainActor (KeyStroke) -> Bool
+    private let onKey: @MainActor (KeyStroke) -> Bool
+    private let onFailure: @MainActor () -> Void
+    private let onMissionControl: @MainActor () -> Void
     private let onExit: @MainActor () -> Void
+    private let flag = CancelFlag()
 
-    private var queryTask: Task<Void, Never>?
-    private var visionTask: Task<Void, Never>?
-    private var windowTasks: [Task<Void, Never>] = []
-    private var deadlineTask: Task<Void, Never>?
-    /// Counts the queries, so results of an abandoned one are recognised and dropped.
-    private var generation = 0
-
-    /// The focused window's elements, once known.
-    private var focused: (elements: [ElementSnapshot], pid: pid_t)?
-    /// The background windows of this query, or nil while they are still being listed.
-    private var windows: [BackgroundWindow]?
-    /// Results by position in `windows`.
-    private var windowResults: [Int: WindowResult] = [:]
-    /// Positions in `windows` that are on the display under the pointer.
-    private var nearby = Set<Int>()
-    /// Positions in `windows` whose elements already carry labels.
-    private var labelled = Set<Int>()
-    private var nearbyExpired = false
-    private var distantExpired = false
-    private var hasShownFirstLabels = false
-    private var hasAddedDistantLabels = false
-
+    private var batch = RevealBatch<Target>()
+    /// The name of each source still to answer, by rank.
+    private var names: [Int: String] = [:]
+    /// What each source still reading has so far, by rank.
+    private var partials: [Int: @Sendable () -> [Target]] = [:]
+    private var order = FrontFirst<@MainActor () -> Void>()
+    private var frontRank = 0
+    private var textTask: Task<Void, Never>?
+    /// The window whose text is being recognised, when being late would be down to its size.
+    private var recognising: UInt32?
+    private var timer: Task<Void, Never>?
+    private var revealedAt = ContinuousClock.now
     private var targets: [Target] = []
     private var labels: [String] = []
-    /// Labels generated together with the shown ones and kept for elements that detection adds.
-    private var reservedLabels: [String] = []
-    /// The frontmost application of this query.
-    private var bundleID = ""
     private var session: HintSession?
     private var isActive = false
 
-    /// - Parameters:
-    ///   - vision: adds on-screen text after the first labels are shown.
-    ///   - target: returns the frontmost application, or nil when no mode may act on it.
     init(
-        query: any ElementQuerying,
-        vision: VisionAugmenter,
+        application: NSRunningApplication,
         overlay: OverlayController,
         interceptor: KeyInterceptor,
         settings: Settings,
         memory: LabelMemory,
         hotkeyAt: ContinuousClock.Instant,
-        target: @escaping @MainActor () -> ModeTarget?,
-        onShortcut: @escaping @MainActor (KeyStroke) -> Bool,
+        onKey: @escaping @MainActor (KeyStroke) -> Bool,
+        onFailure: @escaping @MainActor () -> Void,
+        onMissionControl: @escaping @MainActor () -> Void,
         onExit: @escaping @MainActor () -> Void
     ) {
-        self.query = query
-        self.vision = vision
+        self.application = application
         self.overlay = overlay
         self.interceptor = interceptor
         self.settings = settings
         self.memory = memory
         self.hotkeyAt = hotkeyAt
-        self.target = target
-        self.onShortcut = onShortcut
+        self.onKey = onKey
+        self.onFailure = onFailure
+        self.onMissionControl = onMissionControl
         self.onExit = onExit
     }
 
     /// Returns false when the keyboard could not be intercepted, in which case nothing was started.
     func start() -> Bool {
         // Keys are swallowed from the first moment so that nothing typed during the query reaches the application.
-        guard interceptor.start(onKeyDown: { [weak self] stroke in self?.handle(stroke) }) else {
-            return false
-        }
+        let started = interceptor.start(
+            shortcut: settings.hintShortcut.modifiers,
+            onKeyDown: { [weak self] stroke in self?.handle(stroke) ?? false },
+            onClick: { [weak self] in self?.stop() },
+            onFailure: onFailure
+        )
+        guard started else { return false }
         isActive = true
-        runQuery()
+        collect()
         return true
     }
 
+    /// The only way out of the mode.
     func stop() {
         guard isActive else { return }
         isActive = false
-        cancelTasks()
-        clearState()
+        flag.cancel()
+        textTask?.cancel()
+        timer?.cancel()
+        if !batch.isRevealed {
+            latency.notice("activation: closed before the labels")
+        }
+        for name in names.values {
+            latency.notice("\(name, privacy: .public): cancelled before it answered")
+        }
+        names = [:]
+        session = nil
+        targets = []
+        labels = []
         overlay.hide()
         interceptor.stop()
         onExit()
     }
 
-    private func cancelTasks() {
-        generation += 1
-        queryTask?.cancel()
-        queryTask = nil
-        visionTask?.cancel()
-        visionTask = nil
-        windowTasks.forEach { $0.cancel() }
-        windowTasks = []
-        deadlineTask?.cancel()
-        deadlineTask = nil
-    }
+    // MARK: Sources
 
-    private func clearState() {
-        session = nil
-        targets = []
-        labels = []
-        reservedLabels = []
-        focused = nil
-        windows = nil
-        windowResults = [:]
-        nearby = []
-        labelled = []
-        nearbyExpired = false
-        distantExpired = false
-        hasShownFirstLabels = false
-        hasAddedDistantLabels = false
-    }
+    private func collect() {
+        let pid = application.processIdentifier
+        let bundleID = application.bundleIdentifier ?? ""
+        signposter.emitEvent("first read")
 
-    // MARK: Query
+        // The capture starts first, as it takes longest.
+        expect("textRecognition", rank: 1000)
+        textTask = Task(priority: .userInitiated) {
+            await self.recognise(pid: pid, bundleID: bundleID)
+        }
 
-    private func runQuery() {
-        cancelTasks()
-        let generation = generation
-        queryTask = Task { [weak self, query] in
-            guard let self, !Task.isCancelled, self.isActive, self.generation == generation else { return }
-            guard let target = self.target() else {
-                self.stop()
-                return
+        var query = AXElementQuery(deadline: hotkeyAt + Self.frontDeadline)
+        query.includesDock = settings.hintDock
+        for (index, reader) in query.readers(pid: pid).enumerated() {
+            if reader.name == "focusedWindow" { frontRank = 1 + index }
+            let target: @Sendable (FoundElement) -> Target = { found in
+                let owner = BackgroundWindows.owner(of: found.snapshot, frontmost: bundleID)
+                return Target(element: found.snapshot, handle: found.handle, bundleID: owner, window: nil)
             }
-            let application = target.application
-            let pid = application.processIdentifier
-            let name = application.localizedName ?? "pid \(pid)"
-            let started = ContinuousClock.now
-            self.queryStarted = started
-            self.bundleID = application.bundleIdentifier ?? ""
-            self.queryBackgroundWindows(focusedPID: pid, generation: generation)
+            gather(reader.name, rank: 1 + index, partial: { reader.partial().map(target) }) { flag in
+                reader.read(flag).map(target)
+            }
+        }
 
-            let found =
-                (try? await query.hintableElements(
-                    pid: pid,
-                    bundleURL: application.bundleURL,
-                    otherPIDs: target.otherPIDs
-                )) ?? []
-            guard !Task.isCancelled, self.isActive, self.generation == generation else { return }
-            let elapsed = ContinuousClock.now - started
-            self.log.notice("Found \(found.count) elements in \(name, privacy: .public) after \(elapsed.description, privacy: .public)")
+        if settings.hintAllWindows {
+            listBackgroundWindows(focusedPID: pid)
+        }
+        checkMissionControl()
 
-            self.focused = (found, pid)
-            self.startDeadline(Self.nearbyDeadline, generation: generation) { $0.nearbyExpired = true }
-            self.advance()
+        let due = hotkeyAt + Self.deadline
+        let frontDue = hotkeyAt + Self.frontDeadline
+        timer = Task { [weak self] in
+            try? await Task.sleep(until: due, tolerance: .zero, clock: .continuous)
+            if self?.isFrontPending == true {
+                try? await Task.sleep(until: frontDue, tolerance: .zero, clock: .continuous)
+            }
+            guard !Task.isCancelled else { return }
+            self?.reveal()
         }
     }
 
-    /// Lists the other visible windows and reads each of them on its own thread.
-    private func queryBackgroundWindows(focusedPID: pid_t, generation: Int) {
-        guard settings.hintAllWindows else {
-            windows = []
-            return
+    private func recognise(pid: pid_t, bundleID: String) async {
+        guard isActive, let window = ScreenTextDetector.frontWindow(pid: pid) else { return arrived([], rank: 1000) }
+        guard let share = Self.budget.share(window: window.id, size: window.frame.size) else {
+            latency.notice("textRecognition: skipped after repeated misses")
+            return arrived([], rank: 1000)
         }
-        let excluded: Set<pid_t> = [ProcessInfo.processInfo.processIdentifier]
-        let pointer = CGEvent(source: nil)?.location ?? .zero
-        let displays = AXElementQuery.activeDisplayBounds()
-        let limit = BackgroundWindows.limit
+        // A window not listed yet is late because of that, not because of its size.
+        recognising = ScreenTextDetector.isListed(window) ? window.id : nil
+        let elements = (try? await VisionAugmenter().elements(in: window, share: share)) ?? []
+        guard !Task.isCancelled, isActive else { return }
+        if let recognising { Self.budget.arrived(window: recognising) }
+        recognising = nil
+        arrived(elements.map { Target(element: $0, handle: nil, bundleID: bundleID, window: nil) }, rank: 1000)
+    }
 
-        let listing = Task { [weak self] in
-            let found = await Task.detached {
-                VisibleWindowsQuery.backgroundWindows(focusedPID: focusedPID, excludedPIDs: excluded, limit: limit)
-            }.value
-            guard let self, !Task.isCancelled, self.generation == generation else { return }
-            self.windows = found
-            let pointerDisplay = displays.firstIndex { $0.contains(pointer) }
-            for (index, window) in found.enumerated() {
-                if ScreenGeometry.indexOfScreen(containing: window.frame, screenFrames: displays) == pointerDisplay {
-                    self.nearby.insert(index)
+    /// Mission Control belongs to no application, so it has labels of its own.
+    private func checkMissionControl() {
+        expect("missionControlCheck", rank: 0)
+        Blocking.queue.async {
+            let isShowing = MissionControlQuery.isShowing()
+            Task { @MainActor in
+                guard self.isActive else { return }
+                if isShowing {
+                    self.stop()
+                    self.onMissionControl()
+                } else {
+                    self.arrived([], rank: 0)
                 }
-                self.read(window, at: index, generation: generation)
             }
-            self.advance()
-        }
-        windowTasks.append(listing)
-    }
-
-    private func read(_ window: BackgroundWindow, at index: Int, generation: Int) {
-        let bundleID = NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier ?? ""
-        let task = Task { [weak self] in
-            let started = ContinuousClock.now
-            let elements = await Task.detached { VisibleWindowsQuery.elements(in: window) }.value
-            let elapsed = (ContinuousClock.now - started).description
-            self?.latency.notice("otherWindow: \(elements.count) elements in \(elapsed, privacy: .public)")
-            guard let self, !Task.isCancelled, self.generation == generation else { return }
-            self.windowResults[index] = WindowResult(window: window, bundleID: bundleID, elements: elements)
-            self.advance()
-        }
-        windowTasks.append(task)
-    }
-
-    private func startDeadline(_ duration: Duration, generation: Int, expire: @escaping @MainActor (HintModeController) -> Void) {
-        deadlineTask?.cancel()
-        deadlineTask = Task { [weak self] in
-            try? await Task.sleep(for: duration)
-            guard let self, !Task.isCancelled, self.generation == generation else { return }
-            expire(self)
-            self.advance()
         }
     }
 
-    /// Shows whatever has become ready. Called whenever a result or a deadline arrives.
-    private func advance() {
-        guard isActive, let focused else { return }
-
-        if !hasShownFirstLabels {
-            // Wait for the windows next to the focused one, but not for long.
-            let nearbyReady = windows != nil && nearby.allSatisfy { windowResults[$0] != nil }
-            guard nearbyReady || nearbyExpired else { return }
-            hasShownFirstLabels = true
-            let ready = nearby.sorted().compactMap { index in windowResults[index].map { (index, $0) } }
-            labelled.formUnion(ready.map(\.0))
-            showFirstLabels(focused: focused.elements, nearby: ready.map(\.1))
-            guard isActive else { return }
-            detectText(pid: focused.pid, existing: focused.elements)
-            startDeadline(Self.distantDeadline, generation: generation) { $0.distantExpired = true }
+    private func listBackgroundWindows(focusedPID: pid_t) {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let limit = BackgroundWindows.limit
+        expect("windowList", rank: 99)
+        Blocking.queue.async {
+            let windows = VisibleWindowsQuery.backgroundWindows(focusedPID: focusedPID, excludedPIDs: [ownPID], limit: limit)
+            Task { @MainActor in
+                guard self.isActive, !self.batch.isRevealed else { return }
+                for (index, window) in windows.enumerated() {
+                    let bundleID = NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier ?? ""
+                    let reader = VisibleWindowsQuery.reader(for: window)
+                    let target: @Sendable (FoundElement) -> Target = {
+                        Target(element: $0.snapshot, handle: $0.handle, bundleID: bundleID, window: window)
+                    }
+                    self.gather(
+                        "otherWindow \(index)", rank: 100 + index, sameApplication: window.pid == focusedPID,
+                        partial: { reader.partial().map(target) }
+                    ) { flag in
+                        reader.read(flag).map(target)
+                    }
+                }
+                self.arrived([], rank: 99)
+            }
         }
+    }
 
-        guard !hasAddedDistantLabels, let windows else { return }
-        let allRead = windows.indices.allSatisfy { windowResults[$0] != nil }
-        guard allRead || distantExpired else { return }
-        hasAddedDistantLabels = true
-        deadlineTask?.cancel()
-        let count = windowResults.values.reduce(0) { $0 + $1.elements.count }
-        let elapsed = (ContinuousClock.now - queryStarted).description
-        latency.notice("otherWindows: \(count) elements from \(self.windowResults.count) of \(windows.count) windows in \(elapsed, privacy: .public)")
-        let rest = windows.indices.filter { !labelled.contains($0) }.compactMap { windowResults[$0] }
-        addDistantLabels(rest)
+    private func expect(_ name: String, rank: Int) {
+        names[rank] = name
+        batch.expect(rank)
+    }
+
+    private var isFrontPending: Bool { names[frontRank] != nil }
+
+    /// Reads one source on a thread of its own, after the front window when both belong to
+    /// the same application.
+    private func gather(
+        _ name: String, rank: Int, sameApplication: Bool = false, partial: (@Sendable () -> [Target])? = nil,
+        _ read: @escaping @Sendable (CancelFlag) -> [Target]
+    ) {
+        expect(name, rank: rank)
+        partials[rank] = partial
+        let flag = flag
+        let start: @MainActor () -> Void = {
+            Blocking.queue.async {
+                let found = read(flag)
+                Task { @MainActor in self.arrived(found, rank: rank) }
+            }
+        }
+        order.submit(start, sameApplication: sameApplication)?()
+    }
+
+    private func arrived(_ found: [Target], rank: Int) {
+        guard isActive, let name = names.removeValue(forKey: rank) else { return }
+        signposter.emitEvent("source ready", "\(name, privacy: .public): \(found.count)")
+        if batch.add(found, rank: rank) {
+            if rank == frontRank {
+                order.frontFinished().forEach { $0() }
+            }
+            if batch.isComplete || (rank == frontRank && ContinuousClock.now >= hotkeyAt + Self.deadline) { reveal() }
+        } else {
+            let lateness = (ContinuousClock.now - revealedAt).description
+            latency.notice("\(name, privacy: .public): dropped \(found.count) elements, late by \(lateness, privacy: .public)")
+        }
     }
 
     // MARK: Labels
 
-    /// The letter kept out of the first labels so later windows can have labels of their own.
-    /// Only needed when later windows can exist at all.
-    private var secondaryLead: Character? {
-        settings.hintAllWindows ? StableLabels.secondaryLead(alphabet: settings.hintAlphabet) : nil
-    }
-
-    private func showFirstLabels(focused: [ElementSnapshot], nearby: [WindowResult]) {
-        var found = focused.map { Target(element: $0, bundleID: BackgroundWindows.owner(of: $0, frontmost: bundleID), window: nil) }
-        for result in nearby {
-            found.append(contentsOf: result.elements.map { Target(element: $0, bundleID: result.bundleID, window: result.window) })
+    private func reveal() {
+        guard isActive, !batch.isRevealed else { return }
+        timer?.cancel()
+        let isComplete = names.isEmpty
+        var missed: [String] = []
+        // Recognition that did not make it is of no use any more.
+        if names.removeValue(forKey: 1000) != nil {
+            textTask?.cancel()
+            if let recognising { Self.budget.missed(window: recognising) }
+            latency.notice("textRecognition: cancelled at the deadline")
+            missed.append("textRecognition")
         }
-
-        // All labels are generated at once, including a block for detection, so the ones added
-        // later can never be a prefix of the ones already on screen, or the other way round.
-        let reserve = (Self.detectedCounts[bundleID] ?? Self.defaultReserve) + 10
-        let all = assignLabels(to: found, reserve: reserve)
-
-        targets = found
-        labels = Array(all.prefix(found.count))
-        reservedLabels = Array(all.dropFirst(found.count))
-        session = HintSession(labels: labels)
-        overlay.showHints(zip(labels, found).map { HintItem(label: $0, point: $1.element.clickPoint) })
-        if !found.isEmpty { logShown("firstLabels", count: found.count) }
-    }
-
-    private func assignLabels(to found: [Target], reserve: Int) -> [String] {
-        memory.book.assign(
-            to: found.map(\.element), bundleIDs: found.map(\.bundleID), alphabet: settings.hintAlphabet, reserve: reserve,
-            useMemory: settings.stableLabels, excludedLead: secondaryLead
-        )
-    }
-
-    private func logShown(_ what: String, count: Int) {
-        let elapsed = (ContinuousClock.now - hotkeyAt).description
-        latency.notice("\(what, privacy: .public): \(count) labels \(elapsed, privacy: .public) after the shortcut")
-    }
-
-    /// Adds labels for the windows that were not part of the first labels: those on other
-    /// displays, and any on the pointer's display that took too long.
-    private func addDistantLabels(_ results: [WindowResult]) {
-        let added = results.flatMap { result in
-            result.elements.map { Target(element: $0, bundleID: result.bundleID, window: result.window, isSecondary: true) }
-        }
-        guard !added.isEmpty, let lead = secondaryLead, var current = session else {
-            finishIfEmpty()
-            return
-        }
-        let newLabels = StableLabels.secondaryLabels(
-            count: added.count, alphabet: settings.hintAlphabet, lead: lead, avoiding: labels + reservedLabels
-        )
-        guard newLabels.count == added.count else {
-            finishIfEmpty()
-            return
-        }
-        log.notice("Adding \(added.count) elements from \(results.count) more windows")
-        append(added, labels: newLabels, to: &current)
-    }
-
-    /// Adds labels for on-screen text once recognition finishes. The labels already shown do not change.
-    /// Only the focused window is read this way: recognition is too slow to run on every window.
-    private func detectText(pid: pid_t, existing: [ElementSnapshot]) {
-        let generation = generation
-        visionTask = Task { [weak self, vision] in
-            let extras = await vision.additionalElements(pid: pid, existing: existing)
-            guard let self, !Task.isCancelled, self.isActive, self.generation == generation, var current = self.session else { return }
-
-            Self.detectedCounts[self.bundleID] = extras.count
-            // More regions than reserved labels: the rest go without, and the reserve grows next time.
-            let added = extras.prefix(self.reservedLabels.count).map { Target(element: $0, bundleID: self.bundleID, window: nil) }
-            self.visionTask = nil
-            guard !added.isEmpty else {
-                self.finishIfEmpty()
-                return
+        // A source that is not done gives what it has.
+        for (rank, name) in names.sorted(by: { $0.key < $1.key }) {
+            let found = partials[rank]?() ?? []
+            if found.isEmpty {
+                missed.append(name)
+            } else {
+                batch.add(found, rank: rank)
+                names[rank] = nil
+                latency.notice("\(name, privacy: .public): partial: \(found.count)")
+                missed.append("\(name) (partial)")
             }
-            let newLabels = Array(self.reservedLabels.prefix(added.count))
-            self.reservedLabels.removeFirst(added.count)
-            self.append(added, labels: newLabels, to: &current)
         }
-    }
+        guard let arrivedInTime = batch.reveal() else { return }
+        // The walks still going on are of no use now.
+        flag.cancel()
+        revealedAt = .now
+        let summary = missed.joined(separator: ", ")
+        let found = VisionMerge.unique(arrivedInTime.map(\.element)).map { arrivedInTime[$0] }
+        // An application that was just switched on has nothing to show yet.
+        let isActivating =
+            AccessibilityActivator.isActivating(pid: application.processIdentifier, since: hotkeyAt)
+            && !found.contains { $0.element.source == .window && $0.window == nil }
+        let activatingMessage = "Esta app está activando su accesibilidad. Vuelve a intentarlo."
+        guard !found.isEmpty else {
+            latency.notice("activation: 0 labels, missed: \(summary, privacy: .public)")
+            let message =
+                isActivating
+                ? activatingMessage
+                : isComplete
+                    ? "No hay elementos en los que hacer clic."
+                    : "Los elementos no estuvieron listos a tiempo. Vuelve a intentarlo."
+            stop()
+            Toast.show(message)
+            return
+        }
 
-    private func append(_ added: [Target], labels newLabels: [String], to current: inout HintSession) {
-        targets.append(contentsOf: added)
-        labels.append(contentsOf: newLabels)
-        current.append(labels: newLabels)
-        session = current
-        overlay.appendHints(
-            zip(newLabels, added).map { HintItem(label: $0, point: $1.element.clickPoint) },
-            typedPrefix: current.prefix
+        labels = memory.book.assign(
+            to: found.map(\.element), bundleIDs: found.map(\.bundleID), alphabet: settings.hintAlphabet,
+            useMemory: settings.stableLabels
         )
-        logShown("laterLabels", count: added.count)
-    }
+        targets = found
+        session = HintSession(labels: labels)
 
-    /// Leaves the mode once nothing has a label and nothing more can arrive.
-    private func finishIfEmpty() {
-        guard targets.isEmpty, visionTask == nil, hasAddedDistantLabels else { return }
-        stop()
+        let latency = latency
+        let signposter = signposter
+        let hotkeyAt = hotkeyAt
+        let count = found.count
+        let drawing = signposter.beginInterval("drawing")
+        overlay.showHints(zip(labels, found).map { HintItem(label: $0, point: $1.element.clickPoint) }) {
+            signposter.emitEvent("first frame committed")
+            let elapsed = (ContinuousClock.now - hotkeyAt).description
+            latency.notice("activation: \(count) labels in \(elapsed, privacy: .public), missed: \(summary, privacy: .public)")
+        }
+        signposter.endInterval("drawing", drawing)
+        if isActivating { Toast.show(activatingMessage) }
     }
 
     // MARK: Keys
 
-    private func handle(_ stroke: KeyStroke) {
-        if onShortcut(stroke) { return }
+    /// Returns false to let the key reach the application.
+    private func handle(_ stroke: KeyStroke) -> Bool {
+        if onKey(stroke) { return true }
 
         guard var current = session else {
-            // Still querying: only leaving the mode makes sense.
-            if stroke.keyCode == KeyCode.escape { stop() }
-            return
+            // Still collecting: only leaving the mode makes sense.
+            if stroke.keyCode == KeyCode.escape {
+                stop()
+            } else if !stroke.modifiers.isDisjoint(with: [.command, .control, .option]) {
+                stop()
+                return false
+            }
+            return true
         }
 
         let event = current.handle(stroke)
@@ -410,25 +363,30 @@ final class HintModeController {
             overlay.rotate()
         case let .matched(index, action):
             let target = targets[index]
-            if settings.stableLabels, !target.isSecondary {
+            if settings.stableLabels {
                 memory.remember(labels[index], for: target.element, bundleID: target.bundleID)
             }
             perform(action, on: target)
         case .exit:
             stop()
+        case .passThrough:
+            stop()
+            return false
         case .rejected, .ignored:
             break
         }
+        return true
     }
 
     private func perform(_ action: ClickAction, on target: Target) {
         stop()
         let point = target.element.clickPoint
-        guard let window = target.window else { return MouseSynthesizer.perform(action, at: point) }
-        // The window is in the background: it comes forward first, like it would under a real
-        // pointer, and takes the click once it listens.
+        let handle = target.element.clicksWithMouse ? nil : target.handle
+        let window = target.window
         Task {
-            await BackgroundWindows.bringForward(window)
+            // A window in the background comes forward first, like it would under a real pointer.
+            if let window { await BackgroundWindows.bringForward(window) }
+            if let handle, await Blocking.run({ handle.perform(action) }) { return }
             MouseSynthesizer.perform(action, at: point)
         }
     }

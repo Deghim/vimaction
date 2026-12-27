@@ -38,6 +38,12 @@ public struct AXElement: @unchecked Sendable, Hashable {
         AXUIElementSetMessagingTimeout(raw, seconds)
     }
 
+    /// Caps every request that has no cap of its own, which is all those to windows and their
+    /// children. Without it a hung application blocks for several seconds.
+    public static func setGlobalMessagingTimeout() {
+        AXElement(AXUIElementCreateSystemWide()).setMessagingTimeout(seconds: 0.1)
+    }
+
     /// Raw value of an attribute, or nil when the element has no such attribute or no value for it.
     public func value(of attribute: String) throws -> CFTypeRef? {
         var value: CFTypeRef?

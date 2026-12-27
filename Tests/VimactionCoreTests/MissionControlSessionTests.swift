@@ -49,7 +49,7 @@ import Testing
     @Test func repeatsModifiedLettersAndOtherKeysAreIgnored() {
         var session = session()
         #expect(session.handle(KeyStroke(keyCode: s, isRepeat: true)) == .ignored)
-        #expect(session.handle(KeyStroke(keyCode: s, modifiers: .command)) == .ignored)
+        #expect(session.handle(KeyStroke(keyCode: s, modifiers: .command)) == .passThrough)
         #expect(session.handle(KeyStroke(keyCode: one)) == .ignored)
     }
 

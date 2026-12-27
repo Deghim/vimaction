@@ -30,23 +30,19 @@ public enum HintEvent: Equatable, Sendable {
     case rotate
     case matched(index: Int, action: ClickAction)
     case exit
+    /// A shortcut that is not a label action: the layer closes and the key reaches the application.
+    case passThrough
     case ignored
 }
 
 /// The input state machine of label click mode.
 public struct HintSession: Sendable {
-    public private(set) var labels: [String]
+    public let labels: [String]
     public private(set) var prefix = ""
 
     /// `labels` must be uppercase and prefix-free, as produced by `HintLabelGenerator`.
     public init(labels: [String]) {
         self.labels = labels
-    }
-
-    /// Adds labels for elements found after the first ones were shown. Together with the
-    /// existing labels they must still be prefix-free.
-    public mutating func append(labels more: [String]) {
-        labels.append(contentsOf: more)
     }
 
     public var visible: [Int] {
@@ -62,21 +58,28 @@ public struct HintSession: Sendable {
         // Auto-repeat would otherwise type a label character many times.
         if stroke.isRepeat { return .ignored }
 
-        switch stroke.keyCode {
-        case KeyCode.delete:
-            guard !prefix.isEmpty else { return .ignored }
-            prefix.removeLast()
-            return .updated(prefix: prefix, visible: visible)
-        case KeyCode.space:
-            return .rotate
-        default:
-            break
+        let isShortcut = !stroke.modifiers.isDisjoint(with: [.command, .control, .option])
+        if !isShortcut {
+            switch stroke.keyCode {
+            case KeyCode.delete:
+                guard !prefix.isEmpty else { return .ignored }
+                prefix.removeLast()
+                return .updated(prefix: prefix, visible: visible)
+            case KeyCode.space:
+                return .rotate
+            default:
+                break
+            }
         }
 
-        guard let character = stroke.character, character.isLetter else { return .ignored }
+        // Only Command alone or Control alone, on a letter that narrows the labels, is a label action.
+        let isAction = !isShortcut || stroke.modifiers == .command || stroke.modifiers == .control
+        guard isAction, let character = stroke.character, character.isLetter else {
+            return isShortcut ? .passThrough : .ignored
+        }
         let candidate = prefix + character.uppercased()
         let matching = labels.indices.filter { labels[$0].hasPrefix(candidate) }
-        guard !matching.isEmpty else { return .rejected }
+        guard !matching.isEmpty else { return isShortcut ? .passThrough : .rejected }
 
         if let index = matching.first(where: { labels[$0] == candidate }) {
             return .matched(index: index, action: ClickAction(modifiers: stroke.modifiers))

@@ -20,7 +20,8 @@ public struct MissionControlTarget: Sendable, Equatable {
 
     /// Opens the item, which also leaves Mission Control. Blocking; call it off the main thread.
     public func press() -> Bool {
-        AXUIElementPerformAction(element.raw, kAXPressAction as CFString) == .success
+        element.setMessagingTimeout(seconds: 0.5)
+        return AXUIElementPerformAction(element.raw, kAXPressAction as CFString) == .success
     }
 }
 

@@ -35,6 +35,17 @@ public final class GlobalHotkeys {
         return true
     }
 
+    /// Whether an enabled system shortcut uses the same keys.
+    public static func isUsedBySystem(keyCode: UInt16, modifiers: Modifiers) -> Bool {
+        var list: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&list) == noErr, let entries = list?.takeRetainedValue() as? [[String: Any]] else { return false }
+        return entries.contains {
+            ($0[kHISymbolicHotKeyEnabled] as? Bool) == true
+                && ($0[kHISymbolicHotKeyCode] as? Int) == Int(keyCode)
+                && ($0[kHISymbolicHotKeyModifiers] as? Int) == Int(carbonFlags(modifiers))
+        }
+    }
+
     private func installEventHandlerIfNeeded() {
         guard eventHandler == nil else { return }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))

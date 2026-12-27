@@ -2,12 +2,22 @@
 
 import CoreGraphics
 import CoreText
+import Foundation
 @preconcurrency import ScreenCaptureKit
 import Vision
+import os
 
 /// A piece of text found in a screenshot. `frame` uses accessibility coordinates.
 public struct TextRegion: Sendable, Equatable {
     public let text: String
+    public let frame: CGRect
+}
+
+/// A window as the window server lists it, which answers at once.
+public struct FrontWindow: Sendable {
+    public let id: CGWindowID
+    public let pid: pid_t
+    /// In accessibility coordinates.
     public let frame: CGRect
 }
 
@@ -17,6 +27,8 @@ public enum ScreenTextDetector {
     /// The most pixels one capture may hold, which bounds the memory of a scan.
     private static let maximumPixels: CGFloat = 2560 * 1440
     private static let queue = ScanQueue()
+    private static let windows = WindowCache()
+    private static let log = Logger(subsystem: "io.github.deghim.vimaction", category: "latency")
 
     /// Spanish and English, as far as the fast level supports them on this system.
     private static let languages: [String] = {
@@ -44,46 +56,110 @@ public enum ScreenTextDetector {
             _ = try? VNImageRequestHandler(cgImage: sample, options: [:]).perform([makeRequest()])
         }
         if hasPermission {
-            _ = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            await refreshWindows()
         }
     }
 
-    /// Recognises the text in the window of `pid` whose frame is `windowFrame`. Scans run one
-    /// at a time. Returns nothing when that window cannot be found.
-    public static func textRegions(pid: pid_t, windowFrame: CGRect) async throws -> [TextRegion] {
-        try await queue.run { try await scan(pid: pid, windowFrame: windowFrame) }
+    /// The frontmost window of `pid` that is large enough to hold text to click.
+    public static func frontWindow(pid: pid_t) -> FrontWindow? {
+        onScreenWindows().first { $0.pid == pid }
     }
 
-    private static func scan(pid: pid_t, windowFrame: CGRect) async throws -> [TextRegion] {
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        try Task.checkCancellation()
-        guard
-            let window = content.windows.first(where: {
-                $0.owningApplication?.processID == pid && isSame($0.frame, windowFrame)
-            })
-        else { return [] }
+    /// Whether the window can be captured without listing the shareable windows first.
+    public static func isListed(_ window: FrontWindow) -> Bool {
+        windows[window.id].map { isSameSize($0.frame.size, window.frame.size) } ?? false
+    }
 
-        let filter = SCContentFilter(desktopIndependentWindow: window)
+    /// Lists the shareable windows again when one is new or has another size.
+    public static func refreshWindowListIfStale() async {
+        guard hasPermission, onScreenWindows().contains(where: { !windows.hasSeen($0) }) else { return }
+        await refreshWindows()
+    }
+
+    /// Recognises the text in `window`, capturing `share` of the usual pixels. Scans run one
+    /// at a time.
+    public static func textRegions(of window: FrontWindow, share: Double) async throws -> [TextRegion] {
+        try await queue.run { try await scan(window, share: share) }
+    }
+
+    private static func scan(_ window: FrontWindow, share: Double) async throws -> [TextRegion] {
+        // A window that only moved keeps its entry: it is captured by number, at its current frame.
+        if !isListed(window) {
+            log.notice("textRecognition: window \(windows[window.id] == nil ? "not enumerated" : "resized", privacy: .public)")
+            await refreshWindows()
+        }
+        try Task.checkCancellation()
+        guard let shared = windows[window.id] else { return [] }
+        let image = try await grayCapture(of: shared, window: window, share: share)
+        return try await recognize(image, windowFrame: window.frame)
+    }
+
+    /// A grey copy of the window, which recognition needs less memory for. The colour
+    /// capture is released when this returns.
+    private static func grayCapture(of shared: SCWindow, window: FrontWindow, share: Double) async throws -> CGImage {
+        let filter = SCContentFilter(desktopIndependentWindow: shared)
         let scale = CGFloat(filter.pointPixelScale)
         let width = window.frame.width * scale
         let height = window.frame.height * scale
         // Shrinks both sides alike when the window has more pixels than the cap.
-        let shrink = min(1, (maximumPixels / max(width * height, 1)).squareRoot())
+        let shrink = min(1, (maximumPixels / max(width * height, 1)).squareRoot()) * share.squareRoot()
         let configuration = SCStreamConfiguration()
         configuration.width = Int(width * shrink)
         configuration.height = Int(height * shrink)
         configuration.showsCursor = false
         // Without this the image is padded by the window shadow and no longer maps onto the frame.
         configuration.ignoreShadowsSingleWindow = true
+        // An open menu is a child window: with it the image covers more than the window's frame.
+        if #available(macOS 14.2, *), hasOpenMenu(pid: window.pid) {
+            configuration.includeChildWindows = false
+        }
 
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-        return try await recognize(image, windowFrame: window.frame)
+        try Task.checkCancellation()
+        guard
+            let context = CGContext(
+                data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+            )
+        else { return image }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage() ?? image
     }
 
-    /// Screen coordinates from the two APIs can differ by a fraction of a point.
-    private static func isSame(_ a: CGRect, _ b: CGRect) -> Bool {
-        abs(a.minX - b.minX) < 4 && abs(a.minY - b.minY) < 4
-            && abs(a.width - b.width) < 4 && abs(a.height - b.height) < 4
+    private static func refreshWindows() async {
+        let seen = onScreenWindows()
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return }
+        windows.replace(with: content.windows, seen: seen)
+    }
+
+    private static func isSameSize(_ a: CGSize, _ b: CGSize) -> Bool {
+        abs(a.width - b.width) < 4 && abs(a.height - b.height) < 4
+    }
+
+    private static func windowList() -> [[String: Any]] {
+        CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    }
+
+    private static func hasOpenMenu(pid: pid_t) -> Bool {
+        let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        return windowList().contains {
+            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
+                && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == level
+        }
+    }
+
+    /// The ordinary windows on screen, front to back.
+    private static func onScreenWindows() -> [FrontWindow] {
+        windowList().compactMap { entry in
+            guard (entry[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                let pid = (entry[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                let number = (entry[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+                let frame = CGRect(dictionaryRepresentation: bounds),
+                frame.width >= 80, frame.height >= 80
+            else { return nil }
+            return FrontWindow(id: number, pid: pid, frame: frame)
+        }
     }
 
     private static func makeRequest() -> VNRecognizeTextRequest {
@@ -165,5 +241,32 @@ private actor ScanQueue {
         } onCancel: {
             task.cancel()
         }
+    }
+}
+
+/// The shareable windows seen last, by window number.
+private final class WindowCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [CGWindowID: SCWindow] = [:]
+    /// The sizes of the windows that were on screen at that listing.
+    private var seen: [CGWindowID: CGSize] = [:]
+
+    subscript(id: CGWindowID) -> SCWindow? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored[id]
+    }
+
+    func hasSeen(_ window: FrontWindow) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return seen[window.id] == window.frame.size
+    }
+
+    func replace(with windows: [SCWindow], seen listed: [FrontWindow]) {
+        lock.lock()
+        defer { lock.unlock() }
+        stored = Dictionary(windows.map { ($0.windowID, $0) }) { first, _ in first }
+        seen = Dictionary(listed.map { ($0.id, $0.frame.size) }) { first, _ in first }
     }
 }

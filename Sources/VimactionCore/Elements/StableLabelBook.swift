@@ -24,19 +24,10 @@ public struct StableLabelBook: Equatable, Sendable {
     }
 
     /// Labels for `elements`, reusing remembered ones where possible.
-    /// `reserve` extra labels follow, for elements that are not known yet.
     /// - Parameters:
     ///   - bundleIDs: the application each element belongs to, one per element.
     ///   - useMemory: false hands out fresh labels, as when stable labels are switched off.
-    ///   - excludedLead: a letter no label may start with; see `StableLabels.assign`.
-    public func assign(
-        to elements: [ElementSnapshot],
-        bundleIDs: [String],
-        alphabet: String,
-        reserve: Int = 0,
-        useMemory: Bool = true,
-        excludedLead: Character? = nil
-    ) -> [String] {
+    public func assign(to elements: [ElementSnapshot], bundleIDs: [String], alphabet: String, useMemory: Bool = true) -> [String] {
         var memory: [String: String] = [:]
         if useMemory {
             let involved = Set(bundleIDs)
@@ -48,12 +39,7 @@ public struct StableLabelBook: Equatable, Sendable {
         let fingerprints = zip(elements, bundleIDs).map { element, bundleID in
             StableLabels.fingerprint(of: element).map { "\(bundleID)|\($0)" }
         }
-        return StableLabels.assign(
-            fingerprints: fingerprints + [String?](repeating: nil, count: reserve),
-            alphabet: alphabet,
-            memory: memory,
-            excludedLead: excludedLead
-        )
+        return StableLabels.assign(fingerprints: fingerprints, alphabet: alphabet, memory: memory)
     }
 
     /// Notes that `element` was just clicked under `label`. Returns false when the element

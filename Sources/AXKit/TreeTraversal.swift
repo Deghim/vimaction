@@ -4,27 +4,39 @@
 // (https://github.com/nchudleigh/vimac), Copyright © 2020 Dexter Leng, licensed under GPL-3.0.
 
 import ApplicationServices
+import Foundation
 import VimactionCore
 
 /// Walks the accessibility tree below one root and records every visible node.
-final class TreeTraversal {
+/// What has been collected can be read from another thread while the walk goes on.
+final class TreeTraversal: @unchecked Sendable {
     struct Node {
+        let element: AXElement
         let role: String
         let frame: CGRect
         let clippedFrame: CGRect
         let actions: [String]
         let searchText: String
-        var children: [Int] = []
     }
 
-    private(set) var nodes: [Node] = []
+    private let lock = NSLock()
+    /// Guarded by `lock`.
+    private var record = TreeRecord<Node>()
     private var visited = Set<AXElement>()
     private var budget: Int
+    private let occluders: [CGRect]
+    var flag: CancelFlag?
 
+    // The value is left out: in an editor it is the whole document, and it changes while typing.
     private static let attributes = [
         kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute,
-        kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
+        kAXTitleAttribute, kAXDescriptionAttribute,
         kAXChildrenAttribute, kAXVisibleRowsAttribute,
+    ]
+    /// Roles that can always be pressed, so their actions are not asked for.
+    private static let pressableRoles: Set<String> = [
+        "AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuItem",
+        "AXMenuButton", "AXDisclosureTriangle",
     ]
 
     private static let searchPredicateAttribute = "AXUIElementsForSearchPredicate"
@@ -35,15 +47,17 @@ final class TreeTraversal {
     ]
 
     /// `budget` caps how many nodes are visited, so a huge or cyclic tree cannot stall activation.
-    init(budget: Int) {
+    init(budget: Int, occluders: [CGRect] = [], flag: CancelFlag? = nil) {
         self.budget = budget
+        self.occluders = occluders
+        self.flag = flag
     }
 
     /// Visits `element` and its descendants. Returns the node index, or nil when the element
     /// is invisible, already visited, or the budget ran out.
     @discardableResult
-    func visit(_ element: AXElement, clip: CGRect?) throws -> Int? {
-        try Task.checkCancellation()
+    func visit(_ element: AXElement, clip: CGRect?, parent: Int? = nil) -> Int? {
+        guard flag?.isCancelled != true else { return nil }
         guard budget > 0, visited.insert(element).inserted else { return nil }
         budget -= 1
 
@@ -59,60 +73,71 @@ final class TreeTraversal {
         } else {
             clipped = frame
         }
+        // Nothing below a covered element shows either.
+        guard !occluders.contains(where: { $0.contains(clipped) }) else { return nil }
 
-        let index = nodes.count
-        nodes.append(
+        let index = append(
             Node(
+                element: element,
                 role: role,
                 frame: frame,
                 clippedFrame: clipped,
-                actions: element.actionNames(),
-                searchText: AXDecode.searchText([values[3], values[4], values[5]])
-            ))
+                actions: actions(of: element, role: role),
+                searchText: AXDecode.searchText([values[3], values[4]])
+            ), under: parent)
 
         if role == "AXWebArea", element.parameterizedAttributeNames().contains(Self.searchPredicateAttribute) {
             // Browsers answer one search far faster than a node-by-node walk, and walking
             // Chromium node by node can trip its accessibility self-protection.
             for child in webAreaDescendants(of: element) {
-                if let childIndex = try visitLeaf(child, clip: clipped) {
-                    nodes[index].children.append(childIndex)
-                }
+                visitLeaf(child, clip: clipped, parent: index)
             }
             return index
         }
 
         // Tables report every row as a child, including the thousands scrolled out of view.
         let usesVisibleRows = role == "AXTable" || role == "AXOutline"
-        let children = AXDecode.elements(usesVisibleRows ? (values[7] ?? values[6]) : values[6])
+        let children = AXDecode.elements(usesVisibleRows ? (values[6] ?? values[5]) : values[5])
         for child in children {
-            if let childIndex = try visit(child, clip: clipped) {
-                nodes[index].children.append(childIndex)
-            }
+            visit(child, clip: clipped, parent: index)
         }
         return index
     }
 
     /// Records an element without descending into it.
-    private func visitLeaf(_ element: AXElement, clip: CGRect) throws -> Int? {
-        try Task.checkCancellation()
-        guard budget > 0, visited.insert(element).inserted else { return nil }
+    private func visitLeaf(_ element: AXElement, clip: CGRect, parent: Int) {
+        guard flag?.isCancelled != true else { return }
+        guard budget > 0, visited.insert(element).inserted else { return }
         budget -= 1
 
-        let values = element.values(of: Array(Self.attributes.prefix(6)))
+        let values = element.values(of: Array(Self.attributes.prefix(5)))
         guard let role = values[0] as? String,
             let frame = AXDecode.frame(position: values[1], size: values[2]),
             clip.intersects(frame)
-        else { return nil }
+        else { return }
+        guard !occluders.contains(where: { $0.contains(clip.intersection(frame)) }) else { return }
 
-        nodes.append(
+        _ = append(
             Node(
+                element: element,
                 role: role,
                 frame: frame,
                 clippedFrame: clip.intersection(frame),
-                actions: element.actionNames(),
-                searchText: AXDecode.searchText([values[3], values[4], values[5]])
-            ))
-        return nodes.count - 1
+                actions: actions(of: element, role: role),
+                searchText: AXDecode.searchText([values[3], values[4]])
+            ), under: parent)
+    }
+
+    private func append(_ node: Node, under parent: Int?) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return record.append(node, under: parent)
+    }
+
+    private func actions(of element: AXElement, role: String) -> [String] {
+        // Nothing to ask for when the answer would not change anything.
+        if Hintability.isExcluded(role: role) { return [] }
+        return Self.pressableRoles.contains(role) ? [kAXPressAction] : element.actionNames()
     }
 
     private func webAreaDescendants(of webArea: AXElement) -> [AXElement] {
@@ -147,24 +172,31 @@ final class TreeTraversal {
         return result
     }
 
-    /// The nodes that should get a label.
-    func hintableSnapshots(root: Int, source: ElementSource) -> [ElementSnapshot] {
-        let identities = stableIdentities()
+    /// The nodes collected so far that should get a label. Safe to call from any thread.
+    func found(source: ElementSource) -> [FoundElement] {
+        lock.lock()
+        let record = record
+        lock.unlock()
+        guard !record.values.isEmpty else { return [] }
+        let identities = Self.stableIdentities(of: record)
         return Hintability.hintableIndices(
-            roles: nodes.map(\.role),
-            actions: nodes.map(\.actions),
-            children: nodes.map(\.children),
-            root: root
-        ).map { index in
-            let node = nodes[index]
-            return ElementSnapshot(
-                role: node.role,
-                frame: node.frame,
-                clippedFrame: node.clippedFrame,
-                actions: node.actions,
-                searchText: node.searchText,
-                source: source,
-                stableIdentity: identities[index]
+            roles: record.values.map(\.role),
+            actions: record.values.map(\.actions),
+            children: record.children,
+            root: 0
+        ).map { index -> FoundElement in
+            let node = record.values[index]
+            return FoundElement(
+                snapshot: ElementSnapshot(
+                    role: node.role,
+                    frame: node.frame,
+                    clippedFrame: node.clippedFrame,
+                    actions: node.actions,
+                    searchText: node.searchText,
+                    source: source,
+                    stableIdentity: identities[index]
+                ),
+                handle: node.element
             )
         }
     }
@@ -174,22 +206,14 @@ final class TreeTraversal {
     ///
     /// It deliberately leaves out all text. Titles and values of ancestors change with the
     /// document, and an element that has text of its own is recognised by that instead.
-    private func stableIdentities() -> [String] {
-        var paths = [String](repeating: "", count: nodes.count)
-        var isChild = [Bool](repeating: false, count: nodes.count)
-        for node in nodes {
-            for child in node.children where nodes.indices.contains(child) {
-                isChild[child] = true
-            }
-        }
-        for index in nodes.indices where !isChild[index] {
-            paths[index] = "\(nodes[index].role)[0]"
-        }
+    private static func stableIdentities(of record: TreeRecord<Node>) -> [String] {
+        var paths = [String](repeating: "", count: record.values.count)
+        paths[0] = "\(record.values[0].role)[0]"
         // A node is recorded before its descendants, so every parent's path exists when it is needed.
-        for index in nodes.indices {
+        for index in record.values.indices {
             var seen: [String: Int] = [:]
-            for child in nodes[index].children where nodes.indices.contains(child) {
-                let role = nodes[child].role
+            for child in record.children[index] {
+                let role = record.values[child].role
                 let position = seen[role, default: 0]
                 seen[role] = position + 1
                 paths[child] = "\(paths[index])/\(role)[\(position)]"
