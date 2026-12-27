@@ -8,7 +8,7 @@ import VimactionCore
 @MainActor
 enum BackgroundWindows {
     /// The longest a window that was brought forward is waited for before it is clicked.
-    private static let settleLimit: Duration = .milliseconds(150)
+    private static let settleLimit: Duration = .milliseconds(400)
     /// The most background windows read in one activation, counted from the front.
     static let limit = 12
 
@@ -22,7 +22,8 @@ enum BackgroundWindows {
     ///
     /// A click on a window in the background only brings it forward in most applications,
     /// so it comes forward first, like it would under a real pointer.
-    static func bringForward(_ window: BackgroundWindow) async {
+    /// Returns false when it did not get there in time, in which case the mouse must not click.
+    static func bringForward(_ window: BackgroundWindow) async -> Bool {
         await Blocking.run { window.raise() }
         NSRunningApplication(processIdentifier: window.pid)?.activate()
         let started = ContinuousClock.now
@@ -32,9 +33,10 @@ enum BackgroundWindows {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid,
                 await Blocking.run({ window.isInFront })
             {
-                return
+                return true
             }
             try? await Task.sleep(for: .milliseconds(10))
         }
+        return false
     }
 }

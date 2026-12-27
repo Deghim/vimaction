@@ -33,6 +33,6 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/vimaction"
 cp "$root/Resources/Info.plist" "$app/Contents/Info.plist"
 cp "$root/Resources/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
-codesign --force --sign "$identity" --identifier io.github.deghim.vimaction "$app"
+codesign --force --options runtime --sign "$identity" --identifier io.github.deghim.vimaction "$app"
 
 echo "Built $app"

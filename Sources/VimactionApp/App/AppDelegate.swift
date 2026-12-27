@@ -44,24 +44,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Reads `~/.config/vimaction/config.json`, creating it with the defaults when it is missing.
     private func loadSettings() -> (Settings, String?) {
-        let manager = FileManager.default
-        let url = manager.homeDirectoryForCurrentUser.appendingPathComponent(".config/vimaction/config.json")
+        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/vimaction/config.json").path
         do {
-            if !manager.fileExists(atPath: url.path) {
-                try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try Settings.defaultFile.write(to: url, atomically: true, encoding: .utf8)
-            }
-            let loaded = try Settings.load(Data(contentsOf: url))
-            if loaded.isUnreadable {
-                return (loaded.settings, "config.json no es un JSON válido. Se usan los valores por defecto.")
-            }
-            guard !loaded.invalidFields.isEmpty else { return (loaded.settings, nil) }
-            let fields = loaded.invalidFields.joined(separator: ", ")
-            return (loaded.settings, "Campos no válidos en config.json: \(fields). Se usa el valor por defecto.")
+            try ConfigFile.createIfMissing(atPath: path, contents: Settings.defaultFile)
         } catch {
-            log.error("Could not read the config file: \(error.localizedDescription, privacy: .public)")
-            return (Settings(), "No se pudo leer config.json. Se usan los valores por defecto.")
+            log.error("Could not create the config file: \(error.localizedDescription, privacy: .public)")
         }
+        guard let data = ConfigFile.read(atPath: path) else {
+            return (Settings(), "No se pudo leer config.json: debe ser un archivo normal de 64 KB como máximo. Se usan los valores por defecto.")
+        }
+        let loaded = Settings.load(data)
+        if loaded.isUnreadable {
+            return (loaded.settings, "config.json no es un JSON válido. Se usan los valores por defecto.")
+        }
+        guard !loaded.invalidFields.isEmpty else { return (loaded.settings, nil) }
+        let fields = loaded.invalidFields.joined(separator: ", ")
+        return (loaded.settings, "Campos no válidos en config.json: \(fields). Se usa el valor por defecto.")
     }
 
     func applicationWillTerminate(_ notification: Notification) {

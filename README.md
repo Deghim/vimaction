@@ -16,13 +16,57 @@ Para quien quiere usar el Mac sin levantar las manos del teclado, ya sea por com
 
 ## Requisitos
 
-- Mac con Apple silicon.
-- macOS 14 o posterior.
-- Xcode o las herramientas de línea de comandos de Xcode, con Swift 6.
+- Mac con Apple silicon (chip M1 o posterior).
+- macOS 14 o posterior. Solo se ha probado en macOS 26.
+
+## Descargar
+
+**[Descargar vimaction](https://github.com/Deghim/vimaction/releases/latest/download/vimaction.dmg)**
+
+1. Abre el archivo `vimaction.dmg` que has descargado.
+2. Arrastra **vimaction** a la carpeta **Aplicaciones** (en inglés, *Applications*).
+3. Abre vimaction desde la carpeta Aplicaciones y expulsa el disco «vimaction».
+
+### La primera vez, macOS la bloquea
+
+Ocurre porque Apple no ha verificado la app. Haz esto solo si la has descargado de este repositorio:
+
+1. Cierra el aviso **sin** mover la app a la Papelera.
+2. Abre **Ajustes del Sistema > Privacidad y seguridad**.
+3. Baja hasta el mensaje sobre vimaction, pulsa **«Abrir de todos modos»** y confirma.
+
+### Da los permisos
+
+En **Ajustes del Sistema > Privacidad y seguridad**, activa vimaction en:
+
+- **Accesibilidad**, para ver los botones y enlaces de las apps, usar el teclado mientras hay etiquetas y hacer clic. Sin este permiso, la app no funciona.
+- **Grabación de pantalla**, para leer el texto que se ve en la ventana activa y ponerle etiquetas. Las imágenes no salen de tu Mac. Después de activarlo, sal de vimaction y vuelve a abrirla.
+
+La app no aparece en el Dock: es un icono en la barra de menús. Desde ese menú puedes activar «Abrir al iniciar sesión» y salir.
+
+### Actualizar
+
+Descarga la versión nueva y sustituye la anterior en Aplicaciones. Puede que macOS vuelva a pedir los permisos: en ese caso, quita vimaction de la lista con el botón «−» y añádela de nuevo.
+
+### Comprobar la descarga (opcional)
+
+Sirve para saber que el archivo se ha descargado entero y sin cambios. Descarga también [vimaction.dmg.sha256](https://github.com/Deghim/vimaction/releases/latest/download/vimaction.dmg.sha256) en la misma carpeta, abre la app Terminal y escribe:
+
+    cd ~/Downloads && shasum -a 256 -c vimaction.dmg.sha256
+
+Si todo está bien, responde `vimaction.dmg: OK`. No demuestra quién hizo el archivo: los dos vienen del mismo sitio.
+
+### Desinstalar
+
+1. En el menú de vimaction, desactiva «Abrir al iniciar sesión» y elige «Salir de vimaction».
+2. Mueve vimaction de la carpeta Aplicaciones a la Papelera.
+3. Borra la configuración: en el Finder, elige **Ir > Ir a la carpeta**, escribe `~/.config` y mueve la carpeta `vimaction` a la Papelera.
+4. Borra las etiquetas recordadas: abre la app Terminal y escribe `defaults delete io.github.deghim.vimaction`.
+5. En **Ajustes del Sistema > Privacidad y seguridad**, quita vimaction de **Accesibilidad** y de **Grabación de pantalla** con el botón «−».
 
 ## Instalación desde el código fuente
 
-No hay ninguna descarga publicada: hay que compilar la app.
+Además de lo anterior, necesitas Xcode o las herramientas de línea de comandos de Xcode, con Swift 6.
 
 1. Instala las herramientas de línea de comandos, si no las tienes:
 
@@ -51,6 +95,8 @@ La app no aparece en el Dock: se muestra como un icono en la barra de menús. De
 Sin indicar nada, la app se firma ad hoc, y la firma cambia en cada compilación. Por eso macOS puede volver a pedir los permisos después de recompilar. Para evitarlo, crea un certificado de firma de código autofirmado en Acceso a Llaveros (Asistente para Certificados, «Crear un certificado», tipo «Firma de código») e indica su nombre al compilar:
 
     VIMACTION_SIGN_IDENTITY="Nombre del certificado" scripts/bundle.sh release
+
+La clave de ese certificado es delicada: quien pueda usarla puede firmar otro programa que herede los permisos concedidos a vimaction. Al usarla, elige «Permitir» y no «Permitir siempre», y comprueba en Acceso a Llaveros, en los ajustes de la clave privada, que pida confirmación antes de cada uso. Si no vas a volver a compilar, borra la clave y el certificado una vez instalada la app.
 
 ## Permisos
 
@@ -111,10 +157,10 @@ La app lee `~/.config/vimaction/config.json` al abrirse y lo crea con los valore
 | Campo | Qué es | Valores admitidos |
 | --- | --- | --- |
 | `shortcut` | Atajo que muestra las etiquetas. | Uno o varios de `cmd`, `shift`, `option` (o `alt`) y `ctrl`, unidos con `+` a una tecla: una letra, un número, un signo, `space`, `return` o `tab`. Debe incluir `cmd`, `option` o `ctrl`. |
-| `alphabet` | Letras con las que se forman las etiquetas. Las primeras se usan en los primeros elementos. | Al menos 6 letras de la «a» a la «z», sin repetir. |
+| `alphabet` | Letras con las que se forman las etiquetas. | Al menos 6 letras de la «a» a la «z», sin repetir. |
 | `labelSize` | Tamaño de la letra de las etiquetas, en puntos. | Un número de 8 a 32. |
 
-Si un campo no es válido o no existe, la app avisa, dice cuál es y usa su valor por defecto. Las teclas se identifican por su posición en un teclado ANSI.
+Si un campo no es válido o no se reconoce, la app avisa, dice cuál es y usa su valor por defecto. Un campo que falta usa su valor por defecto sin avisar. Las teclas se identifican por su posición en un teclado ANSI.
 
 ## Cómo funciona
 
@@ -130,8 +176,24 @@ Para leer algunas apps, vimaction les activa `AXManualAccessibility`, que las ap
 Todo se queda en tu Mac. La app no usa la red.
 
 - Las capturas de pantalla se procesan en memoria y no se guardan.
-- Para que un elemento conserve su etiqueta, la app guarda en sus preferencias el identificador de la app, el tipo y el texto (o la posición) de los elementos en los que has hecho clic, y la etiqueta usada. Para borrarlo: `defaults delete io.github.deghim.vimaction`.
+- Para que un elemento conserve su etiqueta, la app guarda en sus preferencias el identificador de la app, un resumen criptográfico (SHA-256 con una sal aleatoria de tu Mac) del tipo y el texto o la posición de cada elemento en el que has hecho clic, y la etiqueta usada. No guarda el texto, y no recuerda nada del texto reconocido en pantalla. Para borrarlo, sal primero de vimaction y después ejecuta `defaults delete io.github.deghim.vimaction`.
 - El archivo de configuración solo contiene los tres campos de arriba.
+
+## Seguridad
+
+Qué se protege:
+
+- La app se firma con el entorno de ejecución reforzado, que impide que otro programa le inyecte código para usar sus permisos.
+- Antes de hacer clic se comprueba que el elemento que expone una app siga existiendo y que no se haya ido del lugar donde estaba su etiqueta. Si el clic se hace con el ratón, además se comprueba que no lo tape la ventana de otra app, pero no se detecta que lo tapen una notificación o el Dock. En el texto reconocido solo se comprueba que su ventana sea la misma y siga donde estaba, no su contenido.
+- No se etiquetan ni se pulsan los avisos de seguridad del sistema, como los que piden tu contraseña o un permiso.
+- El archivo de configuración solo se lee si es un archivo normal de 64 KB como máximo.
+
+Qué no puede impedir ninguna app en macOS:
+
+- Otro programa que se ejecute con tu usuario puede leer y cambiar la configuración y las preferencias de vimaction, o sustituir la app.
+- Una app a la que se le ponen etiquetas decide qué dice de sí misma: sus nombres, sus tipos de elemento y sus posiciones. Puede intentar confundirte dentro de su propia ventana.
+
+vimaction no promete un aislamiento total.
 
 ## Problemas frecuentes
 
@@ -154,6 +216,8 @@ Para ver el registro, incluidos los tiempos de cada fuente:
 - El texto solo se reconoce en la ventana activa y con el nivel rápido de Vision, que puede fallar con letra pequeña. La captura se limita a 2560 x 1440 píxeles en total.
 - Algunas apps dicen haber aceptado una acción de accesibilidad y no hacen nada.
 - La interfaz está solo en español.
+- En paneles muy grandes, como algunos de abrir o guardar, los botones de abajo pueden quedarse sin etiqueta la primera vez.
+- Los avisos de seguridad del sistema se manejan con el ratón o el teclado, no con etiquetas. El clic con el ratón no se hace si la ventana de otra app tapa el elemento o si este se ha movido lejos de su etiqueta, pero no se detecta una notificación ni el Dock por encima. Del texto reconocido solo se comprueba su ventana, no su contenido.
 
 ## Compilar y probar
 

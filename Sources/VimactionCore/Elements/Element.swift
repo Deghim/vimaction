@@ -68,6 +68,38 @@ public struct ElementSnapshot: Sendable, Equatable {
     public var clicksWithMouse: Bool {
         source == .menu || role == "AXMenuItem"
     }
+
+    /// The click point once the element is at `current`, which may not be where it was read.
+    public func clickPoint(inCurrentFrame current: CGRect) -> CGPoint {
+        guard current.size == frame.size else { return ElementSnapshot(role: role, frame: current).clickPoint }
+        return CGPoint(x: clickPoint.x + current.minX - frame.minX, y: clickPoint.y + current.minY - frame.minY)
+    }
+
+    /// Where the mouse may click this element, or nil when it must not. An application says
+    /// where its elements are, so the click may not leave the place its label was drawn on.
+    /// - Parameters:
+    ///   - isInFront: whether its window is the one a click would land on.
+    ///   - hasHandle: whether it came from accessibility, so that its frame can be read again.
+    ///   - currentFrame: that frame now, nil when it has none any more.
+    ///   - windowFrame: where its window is now; only asked of an element in a window.
+    ///   - displays: the bounds of the displays.
+    public func mousePoint(
+        isInFront: Bool, hasHandle: Bool, currentFrame: CGRect?, windowFrame: CGRect?, displays: [CGRect]
+    ) -> CGPoint? {
+        guard isInFront else { return nil }
+        var point = clickPoint
+        if hasHandle {
+            guard let currentFrame else { return nil }
+            let overlap = currentFrame.intersection(clippedFrame)
+            guard !overlap.isNull, !overlap.isEmpty else { return nil }
+            point = clickPoint(inCurrentFrame: currentFrame)
+            guard overlap.contains(point) else { return nil }
+            if source == .window {
+                guard windowFrame?.contains(point) == true else { return nil }
+            }
+        }
+        return displays.contains { $0.contains(point) } ? point : nil
+    }
 }
 
 public enum Hintability {

@@ -20,16 +20,24 @@ final class HintModeController {
     /// The front window is where the user is looking, so it may use the time drawing leaves.
     private static let frontDeadline: Duration = .milliseconds(140)
     private static var budget = RecognitionBudget()
+    /// How many controllers have not been released, to tell a leak on the running app.
+    nonisolated private static let live = OSAllocatedUnfairLock(initialState: 0)
+
+    static var liveCount: Int { live.withLock { $0 } }
 
     /// An element with a label, and what is needed to click it.
     private struct Target: Sendable {
         let element: ElementSnapshot
         /// Acts on the element through accessibility. Nil for recognised text.
         let handle: AXElement?
+        /// The process whose window has to be on top for the mouse to click it.
+        let pid: pid_t
         /// The application the element belongs to, for label memory.
         let bundleID: String
         /// Set when the element sits in a window that has to come forward before it takes a click.
         let window: BackgroundWindow?
+        /// The window recognised text was read from, as it was then.
+        var readFrom: FrontWindow?
     }
 
     private let latency = Logger(subsystem: "io.github.deghim.vimaction", category: "latency")
@@ -86,6 +94,11 @@ final class HintModeController {
         self.onFailure = onFailure
         self.onMissionControl = onMissionControl
         self.onExit = onExit
+        Self.live.withLock { $0 += 1 }
+    }
+
+    deinit {
+        Self.live.withLock { $0 -= 1 }
     }
 
     /// Returns false when the keyboard could not be intercepted, in which case nothing was started.
@@ -117,6 +130,12 @@ final class HintModeController {
             latency.notice("\(name, privacy: .public): cancelled before it answered")
         }
         names = [:]
+        // What waits or is half read holds on to this controller or to whole trees.
+        order = FrontFirst()
+        partials = [:]
+        batch = RevealBatch()
+        textTask = nil
+        timer = nil
         session = nil
         targets = []
         labels = []
@@ -144,7 +163,7 @@ final class HintModeController {
             if reader.name == "focusedWindow" { frontRank = 1 + index }
             let target: @Sendable (FoundElement) -> Target = { found in
                 let owner = BackgroundWindows.owner(of: found.snapshot, frontmost: bundleID)
-                return Target(element: found.snapshot, handle: found.handle, bundleID: owner, window: nil)
+                return Target(element: found.snapshot, handle: found.handle, pid: pid, bundleID: owner, window: nil)
             }
             gather(reader.name, rank: 1 + index, partial: { reader.partial().map(target) }) { flag in
                 reader.read(flag).map(target)
@@ -180,16 +199,16 @@ final class HintModeController {
         guard !Task.isCancelled, isActive else { return }
         if let recognising { Self.budget.arrived(window: recognising) }
         recognising = nil
-        arrived(elements.map { Target(element: $0, handle: nil, bundleID: bundleID, window: nil) }, rank: 1000)
+        arrived(elements.map { Target(element: $0, handle: nil, pid: pid, bundleID: bundleID, window: nil, readFrom: window) }, rank: 1000)
     }
 
     /// Mission Control belongs to no application, so it has labels of its own.
     private func checkMissionControl() {
         expect("missionControlCheck", rank: 0)
-        Blocking.queue.async {
+        Blocking.queue.async { [weak self] in
             let isShowing = MissionControlQuery.isShowing()
-            Task { @MainActor in
-                guard self.isActive else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.isActive else { return }
                 if isShowing {
                     self.stop()
                     self.onMissionControl()
@@ -204,15 +223,15 @@ final class HintModeController {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let limit = BackgroundWindows.limit
         expect("windowList", rank: 99)
-        Blocking.queue.async {
+        Blocking.queue.async { [weak self] in
             let windows = VisibleWindowsQuery.backgroundWindows(focusedPID: focusedPID, excludedPIDs: [ownPID], limit: limit)
-            Task { @MainActor in
-                guard self.isActive, !self.batch.isRevealed else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.isActive, !self.batch.isRevealed else { return }
                 for (index, window) in windows.enumerated() {
                     let bundleID = NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier ?? ""
                     let reader = VisibleWindowsQuery.reader(for: window)
                     let target: @Sendable (FoundElement) -> Target = {
-                        Target(element: $0.snapshot, handle: $0.handle, bundleID: bundleID, window: window)
+                        Target(element: $0.snapshot, handle: $0.handle, pid: window.pid, bundleID: bundleID, window: window)
                     }
                     self.gather(
                         "otherWindow \(index)", rank: 100 + index, sameApplication: window.pid == focusedPID,
@@ -242,10 +261,10 @@ final class HintModeController {
         expect(name, rank: rank)
         partials[rank] = partial
         let flag = flag
-        let start: @MainActor () -> Void = {
-            Blocking.queue.async {
+        let start: @MainActor () -> Void = { [weak self] in
+            Blocking.queue.async { [weak self] in
                 let found = read(flag)
-                Task { @MainActor in self.arrived(found, rank: rank) }
+                Task { @MainActor [weak self] in self?.arrived(found, rank: rank) }
             }
         }
         order.submit(start, sameApplication: sameApplication)?()
@@ -380,13 +399,36 @@ final class HintModeController {
 
     private func perform(_ action: ClickAction, on target: Target) {
         stop()
-        let point = target.element.clickPoint
-        let handle = target.element.clicksWithMouse ? nil : target.handle
+        let element = target.element
+        let handle = target.handle
         let window = target.window
+        let pid = target.pid
+        let readFrom = target.readFrom
+        let failure = "No se pudo hacer clic."
         Task {
+            // Something that is not there any more is left alone: what took its place must not be clicked.
+            if let handle, await Blocking.run({ handle.isGone }) { return Toast.show(failure) }
             // A window in the background comes forward first, like it would under a real pointer.
-            if let window { await BackgroundWindows.bringForward(window) }
-            if let handle, await Blocking.run({ handle.perform(action) }) { return }
+            var reached = true
+            if let window { reached = await BackgroundWindows.bringForward(window) }
+            let isInFront = reached
+            // A password field may have taken the keyboard meanwhile.
+            guard !SecureInput.isEnabled else { return Toast.show(failure) }
+            if !element.clicksWithMouse, let handle, await Blocking.run({ handle.perform(action) }) { return }
+            // The element may have moved since it was read, and something may now cover it.
+            let point = await Blocking.run { () -> CGPoint? in
+                // Recognised text has nothing to ask again: its window has to be as it was read.
+                if element.source == .vision, ScreenTextDetector.frontWindow(pid: pid) != readFrom { return nil }
+                let point = element.mousePoint(
+                    isInFront: isInFront, hasHandle: handle != nil, currentFrame: handle?.currentFrame,
+                    windowFrame: element.source == .window ? handle?.windowFrame : nil,
+                    displays: AXElementQuery.activeDisplayBounds())
+                guard let point,
+                    SystemPrompts.allowsClick(source: element.source, pid: pid, windows: SystemProcesses.windows(at: point))
+                else { return nil }
+                return point
+            }
+            guard let point, !SecureInput.isEnabled else { return Toast.show(failure) }
             MouseSynthesizer.perform(action, at: point)
         }
     }

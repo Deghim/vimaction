@@ -47,4 +47,10 @@ import Testing
         capture.start()
         #expect(!capture.holds(1))
     }
+
+    @Test func onlyAScrollThatMovesSomethingCounts() {
+        #expect(!KeyCapture.isScroll(deltas: [0, 0, 0, 0]))
+        #expect(KeyCapture.isScroll(deltas: [0, -3, 0, 0]))
+        #expect(KeyCapture.isScroll(deltas: [0, 0, 0.25, 0]))
+    }
 }

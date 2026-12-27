@@ -38,4 +38,9 @@ public struct KeyCapture: Sendable {
     public mutating func expire() {
         if !isCapturing { held = [] }
     }
+
+    /// Whether a scroll event moves anything. Events with nothing in them are sent too.
+    public static func isScroll(deltas: [Double]) -> Bool {
+        deltas.contains { $0 != 0 }
+    }
 }

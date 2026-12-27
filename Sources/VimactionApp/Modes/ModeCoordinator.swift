@@ -101,6 +101,9 @@ final class ModeCoordinator {
         // Event taps receive nothing while a password field holds secure input.
         guard !SecureInput.isEnabled else { return refuse(Self.secureInputMessage) }
         guard let application = currentTarget() else { return refuse("No hay ninguna app activa en la que mostrar etiquetas.") }
+        guard !SystemProcesses.isPrompt(pid: application.processIdentifier) else {
+            return refuse("No se muestran etiquetas en los avisos de seguridad del sistema.")
+        }
 
         let controller = HintModeController(
             application: application, overlay: overlay, interceptor: interceptor, settings: settings, memory: memory,
@@ -164,6 +167,11 @@ final class ModeCoordinator {
         watchdog = nil
         // After the activation, so that it costs the labels nothing.
         Task.detached(priority: .utility) { await ScreenTextDetector.refreshWindowListIfStale() }
+        // Given a moment for the reads under way to finish.
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            log.notice("Live hint controllers: \(HintModeController.liveCount)")
+        }
     }
 
     /// The one way a mode is closed from outside.

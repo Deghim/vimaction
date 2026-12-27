@@ -67,6 +67,45 @@ extension AXElement {
         // After a timeout the application may still act on it, so it is never clicked again.
         return error == .success || error == .cannotComplete
     }
+
+    /// Whether the element no longer exists. A slow application does not count as gone.
+    /// Blocking; call it off the main thread.
+    public var isGone: Bool {
+        setMessagingTimeout(seconds: 0.5)
+        do {
+            _ = try role()
+            return false
+        } catch let failure as AXFailure {
+            return failure.code == AXError.invalidUIElement.rawValue
+        } catch {
+            return false
+        }
+    }
+
+    /// Where the element is now. Nil when it has no frame. Blocking; call it off the main thread.
+    public var currentFrame: CGRect? {
+        setMessagingTimeout(seconds: 0.5)
+        let read = values(of: [kAXPositionAttribute, kAXSizeAttribute])
+        return AXDecode.frame(position: read[0], size: read[1])
+    }
+
+    /// Where the window that holds the element is now. The elements of open and save panels
+    /// do not name their window, so it is then looked for among their parents.
+    /// Blocking, and only for the moment of a click; call it off the main thread.
+    public var windowFrame: CGRect? {
+        setMessagingTimeout(seconds: 0.5)
+        do {
+            // An error other than "no value" is not an answer, so nothing is looked for then.
+            if let window = try element(of: kAXWindowAttribute) { return window.currentFrame }
+            let window = try Ancestors.first(
+                above: self, limit: TreeRecord<Int>.maximumDepth,
+                parent: { try $0.element(of: kAXParentAttribute) },
+                matches: { [kAXWindowRole, kAXSheetRole, kAXDrawerRole].contains(try $0.role() ?? "") })
+            return window?.currentFrame
+        } catch {
+            return nil
+        }
+    }
 }
 
 /// Decoders for the raw values returned by accessibility requests.

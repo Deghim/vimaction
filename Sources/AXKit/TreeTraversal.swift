@@ -76,15 +76,17 @@ final class TreeTraversal: @unchecked Sendable {
         // Nothing below a covered element shows either.
         guard !occluders.contains(where: { $0.contains(clipped) }) else { return nil }
 
-        let index = append(
-            Node(
-                element: element,
-                role: role,
-                frame: frame,
-                clippedFrame: clipped,
-                actions: actions(of: element, role: role),
-                searchText: AXDecode.searchText([values[3], values[4]])
-            ), under: parent)
+        guard
+            let index = append(
+                Node(
+                    element: element,
+                    role: role,
+                    frame: frame,
+                    clippedFrame: clipped,
+                    actions: actions(of: element, role: role),
+                    searchText: AXDecode.searchText([values[3], values[4]])
+                ), under: parent)
+        else { return nil }
 
         if role == "AXWebArea", element.parameterizedAttributeNames().contains(Self.searchPredicateAttribute) {
             // Browsers answer one search far faster than a node-by-node walk, and walking
@@ -128,7 +130,7 @@ final class TreeTraversal: @unchecked Sendable {
             ), under: parent)
     }
 
-    private func append(_ node: Node, under parent: Int?) -> Int {
+    private func append(_ node: Node, under parent: Int?) -> Int? {
         lock.lock()
         defer { lock.unlock() }
         return record.append(node, under: parent)

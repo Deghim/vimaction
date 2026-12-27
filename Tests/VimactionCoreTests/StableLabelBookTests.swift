@@ -69,4 +69,39 @@ import Testing
         book.remember("F", for: button("New"), bundleID: terminal, now: later(20))
         #expect(book.entries.map(\.label) == ["D", "F"])
     }
+
+    @Test func neitherTextNorRecognisedTextIsStored() throws {
+        var book = StableLabelBook(salt: Data([1]))
+        book.remember("S", for: button("Secret plans"), bundleID: terminal, now: start)
+        let stored = String(decoding: try JSONEncoder().encode(book.entries), as: UTF8.self)
+        #expect(!stored.lowercased().contains("secret"))
+        let seen = ElementSnapshot(role: "VisionText", frame: .zero, searchText: "4821-9930", source: .vision)
+        let noted = book.remember("D", for: seen, bundleID: terminal, now: start)
+        #expect(!noted)
+    }
+
+    @Test func aRestoredBookFindsItsLabelsWithTheSameSaltOnly() throws {
+        var book = StableLabelBook(salt: Data([1]))
+        book.remember("S", for: button("Save"), bundleID: terminal, now: start)
+        let entries = StableLabelBook.entries(from: try JSONEncoder().encode(book.entries))
+        let elements = [button("Save"), button("Open")]
+        var same = StableLabelBook(salt: Data([1]))
+        same.restore(entries)
+        #expect(same.assign(to: elements, bundleIDs: [terminal, terminal], alphabet: "sdfj") == ["S", "D"])
+        var other = StableLabelBook(salt: Data([2]))
+        other.restore(entries)
+        #expect(other.assign(to: elements, bundleIDs: [terminal, terminal], alphabet: "sdfj") == ["D", "S"])
+    }
+
+    @Test func storedDataIsCheckedBeforeItIsUsed() throws {
+        let hash = String(repeating: "a", count: 64)
+        func entry(label: String, fingerprint: String) -> StableLabelEntry {
+            StableLabelEntry(bundleID: terminal, fingerprint: fingerprint, label: label, lastUsed: start)
+        }
+        let bad = [entry(label: "1", fingerprint: hash), entry(label: "S", fingerprint: "AXButton|save")]
+        #expect(StableLabelBook.entries(from: try JSONEncoder().encode(bad)).isEmpty)
+        let many = (0..<2100).map { _ in entry(label: "S", fingerprint: hash) }
+        #expect(StableLabelBook.entries(from: try JSONEncoder().encode(many)).count == 2000)
+        #expect(StableLabelBook.entries(from: Data(count: StableLabelBook.maximumStoredSize + 1)).isEmpty)
+    }
 }
