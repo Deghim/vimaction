@@ -14,7 +14,7 @@ public struct TextRegion: Sendable, Equatable {
 }
 
 /// A window as the window server lists it, which answers at once.
-public struct FrontWindow: Sendable {
+public struct FrontWindow: Sendable, Equatable {
     public let id: CGWindowID
     public let pid: pid_t
     /// In accessibility coordinates.

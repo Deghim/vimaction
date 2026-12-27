@@ -167,6 +167,11 @@ final class ModeCoordinator {
         watchdog = nil
         // After the activation, so that it costs the labels nothing.
         Task.detached(priority: .utility) { await ScreenTextDetector.refreshWindowListIfStale() }
+        // Given a moment for the reads under way to finish.
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            log.notice("Live hint controllers: \(HintModeController.liveCount)")
+        }
     }
 
     /// The one way a mode is closed from outside.

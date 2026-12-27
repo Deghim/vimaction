@@ -30,6 +30,22 @@ import Testing
         #expect(later == "listed late")
     }
 
+    @Test func releasingItDropsTheWorkItHolds() {
+        final class Held {}
+        weak var held: Held?
+        var order = FrontFirst<() -> Void>()
+        do {
+            let object = Held()
+            held = object
+            _ = order.submit({ _ = object }, sameApplication: true)
+        }
+        let isKept = held != nil
+        #expect(isKept)
+        order = FrontFirst()
+        let isDropped = held == nil
+        #expect(isDropped)
+    }
+
     @Test func aVeryDeepTreeStopsAtTheLimitAndKeepsWhatItHas() {
         var record = TreeRecord<Int>()
         func walk(_ depth: Int, under parent: Int?) {

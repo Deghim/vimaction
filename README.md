@@ -184,7 +184,7 @@ Todo se queda en tu Mac. La app no usa la red.
 Qué se protege:
 
 - La app se firma con el entorno de ejecución reforzado, que impide que otro programa le inyecte código para usar sus permisos.
-- Antes de hacer clic se comprueba que el elemento siga existiendo, que no se haya ido del lugar donde estaba su etiqueta y que nada de otra app lo tape.
+- Antes de hacer clic se comprueba que el elemento que expone una app siga existiendo y que no se haya ido del lugar donde estaba su etiqueta. Si el clic se hace con el ratón, además se comprueba que no lo tape la ventana de otra app, pero no se detecta que lo tapen una notificación o el Dock. En el texto reconocido solo se comprueba que su ventana sea la misma y siga donde estaba, no su contenido.
 - No se etiquetan ni se pulsan los avisos de seguridad del sistema, como los que piden tu contraseña o un permiso.
 - El archivo de configuración solo se lee si es un archivo normal de 64 KB como máximo.
 
@@ -216,7 +216,7 @@ Para ver el registro, incluidos los tiempos de cada fuente:
 - El texto solo se reconoce en la ventana activa y con el nivel rápido de Vision, que puede fallar con letra pequeña. La captura se limita a 2560 x 1440 píxeles en total.
 - Algunas apps dicen haber aceptado una acción de accesibilidad y no hacen nada.
 - La interfaz está solo en español.
-- Los avisos de seguridad del sistema se manejan con el ratón o el teclado, no con etiquetas. Si algo de otra app tapa el elemento, o el elemento se ha movido lejos de su etiqueta, no se hace clic.
+- Los avisos de seguridad del sistema se manejan con el ratón o el teclado, no con etiquetas. El clic con el ratón no se hace si la ventana de otra app tapa el elemento o si este se ha movido lejos de su etiqueta, pero no se detecta una notificación ni el Dock por encima. Del texto reconocido solo se comprueba su ventana, no su contenido.
 
 ## Compilar y probar
 
