@@ -24,6 +24,9 @@ if grep -q "Signature=adhoc" <<<"$details"; then
   fail "the app is signed ad hoc; sign it with VIMACTION_SIGN_IDENTITY"
 fi
 grep -Eq "flags=0x[0-9a-f]+\([^)]*runtime" <<<"$details" || fail "the app does not have the hardened runtime"
+if LC_ALL=C grep -qF -- "$HOME" "$app/Contents/MacOS/vimaction"; then
+  fail "the binary holds paths of this user; build it again with scripts/bundle.sh"
+fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
