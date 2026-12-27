@@ -120,7 +120,7 @@ Si un campo no es válido o no existe, la app avisa, dice cuál es y usa su valo
 
 1. Al pulsar el atajo, la app captura el teclado.
 2. A la vez, lee por la API de accesibilidad la ventana activa, los menús abiertos, la barra de menús, el Dock, las notificaciones y las demás ventanas visibles, y reconoce el texto de la ventana activa con Vision.
-3. Muestra todas las etiquetas de una sola vez, unos 130 ms después del atajo como máximo, para que estén en pantalla antes de 150 ms (objetivo de diseño). Lo que no esté listo se queda sin etiqueta, y el registro indica qué fuente faltó y por cuánto.
+3. Muestra todas las etiquetas de una sola vez, unos 130 ms después del atajo como máximo, para que estén en pantalla antes de 150 ms (objetivo de diseño). Lo que no esté listo se queda sin etiqueta, y el registro indica qué fuente faltó y por cuánto. La ventana activa tiene prioridad: dispone de hasta unos 140 ms y, si aun así no termina, se etiqueta lo que ya se haya leído.
 4. Al completar una etiqueta, hace clic con una acción de accesibilidad cuando el elemento la admite; si no, o si falla, mueve el puntero y hace clic.
 
 Para leer algunas apps, vimaction les activa `AXManualAccessibility`, que las apps de Electron necesitan para exponer su contenido. En esas apps, la accesibilidad sigue activada hasta que sales de ellas, lo que puede aumentar su uso de CPU y de memoria. Si aun así la ventana activa no expone nada, activa `AXEnhancedUserInterface` solo en esa app y lo deja activado hasta que sales de ella o de vimaction. En esas apps, algunos gestores de ventanas pueden colocar mal las ventanas, y el primer uso puede no mostrar nada: la app avisa de que está activando su accesibilidad y hay que volver a pulsar el atajo.
@@ -149,7 +149,7 @@ Para ver el registro, incluidos los tiempos de cada fuente:
 
 ## Limitaciones conocidas
 
-- Una app lenta en responder, o el texto de una ventana recién abierta, puede quedarse sin etiquetas, porque no se añaden después.
+- Una app lenta en responder puede quedarse con parte de sus elementos sin etiqueta, porque no se añaden después; lo mismo pasa con el texto de una ventana recién abierta.
 - Si el texto de una ventana no llega a tiempo, la app baja la resolución de su captura y, tras tres veces seguidas, deja de leer su texto hasta que la ventana cambie de tamaño.
 - El texto solo se reconoce en la ventana activa y con el nivel rápido de Vision, que puede fallar con letra pequeña. La captura se limita a 2560 x 1440 píxeles en total.
 - Algunas apps dicen haber aceptado una acción de accesibilidad y no hacen nada.

@@ -78,21 +78,30 @@ public enum VisibleWindowsQuery {
         return result
     }
 
-    /// Everything in `window` that should get a label and is not covered by a window in front.
-    public static func elements(in window: BackgroundWindow, nodeBudget: Int = 1500, flag: CancelFlag? = nil) -> [FoundElement] {
-        let application = AXElement.application(pid: window.pid)
-        application.setMessagingTimeout(seconds: 0.25)
-        AccessibilityActivator.prepare(application, pid: window.pid)
-        // Reading the role wakes Chromium's accessibility tree.
-        _ = try? application.role()
-        guard let element = accessibilityWindow(pid: window.pid, frame: window.frame) else { return [] }
-
-        let traversal = TreeTraversal(budget: nodeBudget, occluders: window.occluders, flag: flag)
-        guard let root = traversal.visit(element, clip: window.frame) else { return [] }
-        return traversal.found(root: root, source: .window).filter { found in
-            let point = found.snapshot.clickPoint
-            return window.frame.contains(point) && WindowOcclusion.isVisible(point, behind: window.occluders)
+    /// Reads everything in `window` that should get a label and is not covered by a window in front.
+    public static func reader(for window: BackgroundWindow, nodeBudget: Int = 1500) -> ElementReader {
+        let traversal = TreeTraversal(budget: nodeBudget, occluders: window.occluders)
+        let visible: @Sendable () -> [FoundElement] = {
+            traversal.found(source: .window).filter { found in
+                let point = found.snapshot.clickPoint
+                return window.frame.contains(point) && WindowOcclusion.isVisible(point, behind: window.occluders)
+            }
         }
+        return ElementReader(
+            name: "otherWindow",
+            read: { flag in
+                let application = AXElement.application(pid: window.pid)
+                application.setMessagingTimeout(seconds: 0.25)
+                AccessibilityActivator.prepare(application, pid: window.pid)
+                // Reading the role wakes Chromium's accessibility tree.
+                _ = try? application.role()
+                guard let element = accessibilityWindow(pid: window.pid, frame: window.frame) else { return [] }
+                traversal.flag = flag
+                traversal.visit(element, clip: window.frame)
+                return visible()
+            },
+            partial: visible
+        )
     }
 
     /// The accessibility element of the window that the window server reports at `frame`.

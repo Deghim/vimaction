@@ -78,6 +78,11 @@ public enum Hintability {
 
     static let excludedRoles: Set<String> = ["AXWindow", "AXScrollArea", "AXMenu"]
 
+    /// Whether elements of this role never get a label, whatever actions they have.
+    public static func isExcluded(role: String) -> Bool {
+        excludedRoles.contains(role)
+    }
+
     public static func isActionable(actions: [String]) -> Bool {
         actions.contains { !ignoredActions.contains($0) }
     }

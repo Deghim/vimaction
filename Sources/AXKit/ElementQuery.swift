@@ -19,6 +19,8 @@ public struct FoundElement: Sendable {
 public struct ElementReader: Sendable {
     public let name: String
     public let read: @Sendable (CancelFlag) -> [FoundElement]
+    /// What `read` has collected so far, for when it is not done in time.
+    public var partial: @Sendable () -> [FoundElement] = { [] }
 }
 
 public struct AXElementQuery: Sendable {
@@ -50,11 +52,16 @@ public struct AXElementQuery: Sendable {
             return application
         }
 
+        let front = TreeTraversal(budget: budget)
         var readers = [
             ElementReader(name: "popUpMenu") { Self.openMenuItems(flag: $0) },
-            ElementReader(name: "focusedWindow") {
-                Self.focusedWindow(of: application(), pid: pid, budget: budget, enhances: enhances, deadline: deadline, flag: $0)
-            },
+            ElementReader(
+                name: "focusedWindow",
+                read: {
+                    Self.focusedWindow(of: application(), pid: pid, traversal: front, enhances: enhances, deadline: deadline, flag: $0)
+                },
+                partial: { front.found(source: .window) }
+            ),
             ElementReader(name: "menuBar") { _ in Self.menuBarItems(of: application()) },
         ]
         if includesDock {
@@ -77,19 +84,21 @@ public struct AXElementQuery: Sendable {
     // MARK: Focused window
 
     private static func focusedWindow(
-        of application: AXElement, pid: pid_t, budget: Int, enhances: Bool,
+        of application: AXElement, pid: pid_t, traversal: TreeTraversal, enhances: Bool,
         deadline: ContinuousClock.Instant, flag: CancelFlag
     ) -> [FoundElement] {
         AccessibilityActivator.prepare(application, pid: pid)
         guard let window = try? application.focusedWindow() else { return [] }
-        var found = elements(below: window, budget: budget, source: .window, flag: flag)
+        traversal.flag = flag
+        traversal.visit(window, clip: nil)
+        var found = traversal.found(source: .window)
         // Only a window that answers and has nothing: a slow application is not an empty one.
         guard found.isEmpty, enhances, !flag.isCancelled, answers(window) else { return found }
         // The tree stayed empty: ask for it as an assistive app would, until the labels are due.
         AccessibilityActivator.enhance(application, pid: pid)
         while found.isEmpty, !flag.isCancelled, ContinuousClock.now < deadline {
             Thread.sleep(forTimeInterval: 0.03)
-            found = elements(below: window, budget: budget, source: .window, flag: flag)
+            found = elements(below: window, budget: 5000, source: .window, flag: flag)
         }
         return found
     }
@@ -105,8 +114,8 @@ public struct AXElementQuery: Sendable {
 
     private static func elements(below root: AXElement, budget: Int, source: ElementSource, flag: CancelFlag) -> [FoundElement] {
         let traversal = TreeTraversal(budget: budget, flag: flag)
-        guard let index = traversal.visit(root, clip: nil) else { return [] }
-        return traversal.found(root: index, source: source)
+        traversal.visit(root, clip: nil)
+        return traversal.found(source: source)
     }
 
     // MARK: Pop-up and context menus

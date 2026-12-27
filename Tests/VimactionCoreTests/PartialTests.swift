@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import Testing
+
+@testable import VimactionCore
+
+@Suite struct PartialTests {
+    @Test func whatWasCollectedSoFarIsAWholeTree() {
+        var record = TreeRecord<String>()
+        let window = record.append("AXWindow", under: nil)
+        let group = record.append("AXGroup", under: window)
+        record.append("AXButton", under: group)
+        // The walk stops here, with the group and the window still unfinished.
+        let found = Hintability.hintableIndices(
+            roles: record.values, actions: [[], [], ["AXPress"]], children: record.children, root: 0)
+        #expect(found == [2])
+    }
+
+    @Test func otherWindowsOfTheFrontApplicationWaitForItsFrontWindow() {
+        var order = FrontFirst<String>()
+        let other = order.submit("another application", sameApplication: false)
+        #expect(other == "another application")
+        let first = order.submit("second window", sameApplication: true)
+        #expect(first == nil)
+        let second = order.submit("third window", sameApplication: true)
+        #expect(second == nil)
+        let released = order.frontFinished()
+        #expect(released == ["second window", "third window"])
+        let later = order.submit("listed late", sameApplication: true)
+        #expect(later == "listed late")
+    }
+}

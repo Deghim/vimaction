@@ -17,6 +17,8 @@ import os
 final class HintModeController {
     /// The labels appear this long after the shortcut at the latest. Drawing takes the rest of 150 ms.
     private static let deadline: Duration = .milliseconds(130)
+    /// The front window is where the user is looking, so it may use the time drawing leaves.
+    private static let frontDeadline: Duration = .milliseconds(140)
     private static var budget = RecognitionBudget()
 
     /// An element with a label, and what is needed to click it.
@@ -48,6 +50,10 @@ final class HintModeController {
     private var batch = RevealBatch<Target>()
     /// The name of each source still to answer, by rank.
     private var names: [Int: String] = [:]
+    /// What each source still reading has so far, by rank.
+    private var partials: [Int: @Sendable () -> [Target]] = [:]
+    private var order = FrontFirst<@MainActor () -> Void>()
+    private var frontRank = 0
     private var textTask: Task<Void, Never>?
     /// The window whose text is being recognised, when being late would be down to its size.
     private var recognising: UInt32?
@@ -132,14 +138,16 @@ final class HintModeController {
             await self.recognise(pid: pid, bundleID: bundleID)
         }
 
-        var query = AXElementQuery(deadline: hotkeyAt + Self.deadline)
+        var query = AXElementQuery(deadline: hotkeyAt + Self.frontDeadline)
         query.includesDock = settings.hintDock
         for (index, reader) in query.readers(pid: pid).enumerated() {
-            gather(reader.name, rank: 1 + index) { flag in
-                reader.read(flag).map { found in
-                    let owner = BackgroundWindows.owner(of: found.snapshot, frontmost: bundleID)
-                    return Target(element: found.snapshot, handle: found.handle, bundleID: owner, window: nil)
-                }
+            if reader.name == "focusedWindow" { frontRank = 1 + index }
+            let target: @Sendable (FoundElement) -> Target = { found in
+                let owner = BackgroundWindows.owner(of: found.snapshot, frontmost: bundleID)
+                return Target(element: found.snapshot, handle: found.handle, bundleID: owner, window: nil)
+            }
+            gather(reader.name, rank: 1 + index, partial: { reader.partial().map(target) }) { flag in
+                reader.read(flag).map(target)
             }
         }
 
@@ -149,8 +157,12 @@ final class HintModeController {
         checkMissionControl()
 
         let due = hotkeyAt + Self.deadline
+        let frontDue = hotkeyAt + Self.frontDeadline
         timer = Task { [weak self] in
             try? await Task.sleep(until: due, tolerance: .zero, clock: .continuous)
+            if self?.isFrontPending == true {
+                try? await Task.sleep(until: frontDue, tolerance: .zero, clock: .continuous)
+            }
             guard !Task.isCancelled else { return }
             self?.reveal()
         }
@@ -195,13 +207,18 @@ final class HintModeController {
         Blocking.queue.async {
             let windows = VisibleWindowsQuery.backgroundWindows(focusedPID: focusedPID, excludedPIDs: [ownPID], limit: limit)
             Task { @MainActor in
-                guard self.isActive else { return }
+                guard self.isActive, !self.batch.isRevealed else { return }
                 for (index, window) in windows.enumerated() {
                     let bundleID = NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier ?? ""
-                    self.gather("otherWindow \(index)", rank: 100 + index) { flag in
-                        VisibleWindowsQuery.elements(in: window, flag: flag).map {
-                            Target(element: $0.snapshot, handle: $0.handle, bundleID: bundleID, window: window)
-                        }
+                    let reader = VisibleWindowsQuery.reader(for: window)
+                    let target: @Sendable (FoundElement) -> Target = {
+                        Target(element: $0.snapshot, handle: $0.handle, bundleID: bundleID, window: window)
+                    }
+                    self.gather(
+                        "otherWindow \(index)", rank: 100 + index, sameApplication: window.pid == focusedPID,
+                        partial: { reader.partial().map(target) }
+                    ) { flag in
+                        reader.read(flag).map(target)
                     }
                 }
                 self.arrived([], rank: 99)
@@ -214,21 +231,34 @@ final class HintModeController {
         batch.expect(rank)
     }
 
-    /// Reads one source on a thread of its own.
-    private func gather(_ name: String, rank: Int, _ read: @escaping @Sendable (CancelFlag) -> [Target]) {
+    private var isFrontPending: Bool { names[frontRank] != nil }
+
+    /// Reads one source on a thread of its own, after the front window when both belong to
+    /// the same application.
+    private func gather(
+        _ name: String, rank: Int, sameApplication: Bool = false, partial: (@Sendable () -> [Target])? = nil,
+        _ read: @escaping @Sendable (CancelFlag) -> [Target]
+    ) {
         expect(name, rank: rank)
+        partials[rank] = partial
         let flag = flag
-        Blocking.queue.async {
-            let found = read(flag)
-            Task { @MainActor in self.arrived(found, rank: rank) }
+        let start: @MainActor () -> Void = {
+            Blocking.queue.async {
+                let found = read(flag)
+                Task { @MainActor in self.arrived(found, rank: rank) }
+            }
         }
+        order.submit(start, sameApplication: sameApplication)?()
     }
 
     private func arrived(_ found: [Target], rank: Int) {
         guard isActive, let name = names.removeValue(forKey: rank) else { return }
         signposter.emitEvent("source ready", "\(name, privacy: .public): \(found.count)")
         if batch.add(found, rank: rank) {
-            if batch.isComplete { reveal() }
+            if rank == frontRank {
+                order.frontFinished().forEach { $0() }
+            }
+            if batch.isComplete || (rank == frontRank && ContinuousClock.now >= hotkeyAt + Self.deadline) { reveal() }
         } else {
             let lateness = (ContinuousClock.now - revealedAt).description
             latency.notice("\(name, privacy: .public): dropped \(found.count) elements, late by \(lateness, privacy: .public)")
@@ -238,16 +268,34 @@ final class HintModeController {
     // MARK: Labels
 
     private func reveal() {
-        guard isActive, let arrivedInTime = batch.reveal() else { return }
+        guard isActive, !batch.isRevealed else { return }
         timer?.cancel()
-        revealedAt = .now
-        let missed = names.values.sorted().joined(separator: ", ")
+        let isComplete = names.isEmpty
+        var missed: [String] = []
         // Recognition that did not make it is of no use any more.
         if names.removeValue(forKey: 1000) != nil {
             textTask?.cancel()
             if let recognising { Self.budget.missed(window: recognising) }
             latency.notice("textRecognition: cancelled at the deadline")
+            missed.append("textRecognition")
         }
+        // A source that is not done gives what it has.
+        for (rank, name) in names.sorted(by: { $0.key < $1.key }) {
+            let found = partials[rank]?() ?? []
+            if found.isEmpty {
+                missed.append(name)
+            } else {
+                batch.add(found, rank: rank)
+                names[rank] = nil
+                latency.notice("\(name, privacy: .public): partial: \(found.count)")
+                missed.append("\(name) (partial)")
+            }
+        }
+        guard let arrivedInTime = batch.reveal() else { return }
+        // The walks still going on are of no use now.
+        flag.cancel()
+        revealedAt = .now
+        let summary = missed.joined(separator: ", ")
         let found = VisionMerge.unique(arrivedInTime.map(\.element)).map { arrivedInTime[$0] }
         // An application that was just switched on has nothing to show yet.
         let isActivating =
@@ -255,11 +303,11 @@ final class HintModeController {
             && !found.contains { $0.element.source == .window && $0.window == nil }
         let activatingMessage = "Esta app está activando su accesibilidad. Vuelve a intentarlo."
         guard !found.isEmpty else {
-            latency.notice("activation: 0 labels, missed: \(missed, privacy: .public)")
+            latency.notice("activation: 0 labels, missed: \(summary, privacy: .public)")
             let message =
                 isActivating
                 ? activatingMessage
-                : batch.isComplete
+                : isComplete
                     ? "No hay elementos en los que hacer clic."
                     : "Los elementos no estuvieron listos a tiempo. Vuelve a intentarlo."
             stop()
@@ -282,7 +330,7 @@ final class HintModeController {
         overlay.showHints(zip(labels, found).map { HintItem(label: $0, point: $1.element.clickPoint) }) {
             signposter.emitEvent("first frame committed")
             let elapsed = (ContinuousClock.now - hotkeyAt).description
-            latency.notice("activation: \(count) labels in \(elapsed, privacy: .public), missed: \(missed, privacy: .public)")
+            latency.notice("activation: \(count) labels in \(elapsed, privacy: .public), missed: \(summary, privacy: .public)")
         }
         signposter.endInterval("drawing", drawing)
         if isActivating { Toast.show(activatingMessage) }
