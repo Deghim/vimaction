@@ -37,6 +37,14 @@ code{overflow-wrap:anywhere}
 .hero p{font-size:clamp(20px,2vw,26px);margin-top:32px}
 .actions{display:flex;flex-wrap:wrap;gap:28px;margin:40px 0 32px}
 .note{color:#55555a;font-size:16px}
+.actions{align-items:flex-start}
+.dl .note{margin:10px 0 0}
+.steps{margin:0 0 32px;padding-left:24px}
+.steps li{margin-bottom:28px}
+.sketch{max-width:360px;margin-top:16px;padding:16px;border:2px dashed #121214;border-radius:8px;font-size:15px}
+.sketch small{display:block;margin-bottom:8px;color:#55555a}
+.sketch p{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:12px 0 0}
+.pick{padding:4px 10px;border:2px solid #121214;border-radius:6px;font-weight:700}
 section{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:32px;border-top:2px solid #121214;padding:80px 0 104px}
 .lb{position:absolute;top:-11px;left:-8px;z-index:2;padding:4px 6px;border:1px solid #ffffff59;border-radius:5px;color:#fff;font:700 14px/1 system-ui,-apple-system,sans-serif;letter-spacing:0;text-shadow:0 0 2px #0008;box-shadow:0 1px 3px #0004;white-space:nowrap;user-select:none;text-decoration:none}
 .lb i{font-style:normal;opacity:.45}
@@ -108,8 +116,12 @@ section{grid-template-columns:minmax(0,1fr);padding:56px 0 72px}
 <h1>Haz clic en todo tu Mac sin soltar el teclado.</h1>
 <p>vimaction pone letras sobre los elementos en los que puedes hacer clic. Escribe las letras y listo.</p>
 <div class="actions">
-<a class="btn solid" href="https://github.com/Deghim/vimaction">Ver el código</a>
+<div class="dl">
+<a class="btn solid" href="https://github.com/Deghim/vimaction/releases/latest/download/vimaction.dmg">Descargar para Mac</a>
+<p class="note">Gratis. Mac con Apple silicon y macOS 14 o posterior.</p>
+</div>
 <a class="btn" href="#uso">Cómo se usa</a>
+<a class="btn" href="https://github.com/Deghim/vimaction">Ver el código</a>
 </div>
 <p class="note" id="hint" hidden><span class="k">Esta página se usa igual: escribe las letras de cualquier etiqueta.</span><span class="t">En una pantalla táctil, toca las etiquetas.</span></p>
 <noscript><p class="note">Activa JavaScript para probar las etiquetas y la demostración.</p></noscript>
@@ -137,6 +149,31 @@ section{grid-template-columns:minmax(0,1fr);padding:56px 0 72px}
 </div>
 <p class="status" id="status" role="status">Demostración: no toca tus archivos.</p>
 </div>
+</div>
+</section>
+
+<section aria-labelledby="h-inst">
+<h2 id="h-inst">Instálalo.</h2>
+<div>
+<ol class="steps">
+<li>Abre el archivo descargado y arrastra vimaction a Aplicaciones.</li>
+<li>Abre vimaction desde Aplicaciones. macOS dirá que no puede verificarla. Cierra el aviso, sin mover la app a la papelera.
+<div class="sketch" aria-hidden="true">
+<small>Esquema del aviso</small>
+<b>No se puede verificar vimaction</b>
+<p><s>Mover a la papelera</s><span class="pick">Cerrar el aviso</span></p>
+</div>
+</li>
+<li>Entra en Ajustes del Sistema &gt; Privacidad y seguridad, baja en esa pantalla, pulsa «Abrir de todos modos» y confirma.
+<div class="sketch" aria-hidden="true">
+<small>Esquema de Privacidad y seguridad</small>
+<p><span>Se bloqueó vimaction</span><span class="pick">Abrir de todos modos</span></p>
+</div>
+</li>
+<li>En Privacidad y seguridad, activa vimaction en Accesibilidad y, si quieres etiquetas en el texto que las apps no exponen, también en Grabación de pantalla. Después, sal de vimaction desde su icono en la barra de menús y vuelve a abrirla.</li>
+<li>Pulsa <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Espacio</kbd>.</li>
+</ol>
+<p>El aviso aparece porque Apple no ha verificado la app: para eso se necesita una cuenta de pago. El código es público. Ábrela solo si la descargaste desde esta página.</p>
 </div>
 </section>
 
@@ -187,19 +224,20 @@ section{grid-template-columns:minmax(0,1fr);padding:56px 0 72px}
 <section aria-labelledby="h-build">
 <h2 id="h-build">Compílalo tú.</h2>
 <div>
-<p>Todavía no hay una versión para descargar. Necesitas macOS 14 o posterior, un Mac con Apple silicon y Swift 6 (incluido en Xcode 16).</p>
+<p>Si prefieres compilar desde el código, necesitas Swift 6 (incluido en Xcode 16).</p>
 <pre><code>git clone https://github.com/Deghim/vimaction.git
 cd vimaction
 scripts/bundle.sh release
 open build/vimaction.app</code></pre>
-<p>La primera vez, concede en Ajustes del Sistema el permiso de Accesibilidad y, para etiquetar el texto en pantalla, el de Grabación de pantalla.</p>
 </div>
 </section>
 
 <section aria-labelledby="h-lim">
 <h2 id="h-lim">Límites conocidos.</h2>
 <ul>
-<li>Solo funciona en macOS 14 o posterior con Apple silicon.</li>
+<li>Requiere macOS 14 o posterior y Apple silicon, pero solo se ha probado en macOS 26.</li>
+<li>Apple no ha verificado la app.</li>
+<li>No se actualiza sola.</li>
 <li>Con la firma ad hoc, que es la predeterminada, macOS vuelve a pedir los permisos tras cada compilación.</li>
 <li>Las letras se leen según su posición en un teclado QWERTY ANSI.</li>
 <li>Mientras un campo de contraseña esté activo, el modo no se activa.</li>
