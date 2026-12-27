@@ -111,10 +111,10 @@ La app lee `~/.config/vimaction/config.json` al abrirse y lo crea con los valore
 | Campo | Qué es | Valores admitidos |
 | --- | --- | --- |
 | `shortcut` | Atajo que muestra las etiquetas. | Uno o varios de `cmd`, `shift`, `option` (o `alt`) y `ctrl`, unidos con `+` a una tecla: una letra, un número, un signo, `space`, `return` o `tab`. Debe incluir `cmd`, `option` o `ctrl`. |
-| `alphabet` | Letras con las que se forman las etiquetas. Las primeras se usan en los primeros elementos. | Al menos 6 letras de la «a» a la «z», sin repetir. |
+| `alphabet` | Letras con las que se forman las etiquetas. | Al menos 6 letras de la «a» a la «z», sin repetir. |
 | `labelSize` | Tamaño de la letra de las etiquetas, en puntos. | Un número de 8 a 32. |
 
-Si un campo no es válido o no existe, la app avisa, dice cuál es y usa su valor por defecto. Las teclas se identifican por su posición en un teclado ANSI.
+Si un campo no es válido o no se reconoce, la app avisa, dice cuál es y usa su valor por defecto. Un campo que falta usa su valor por defecto sin avisar. Las teclas se identifican por su posición en un teclado ANSI.
 
 ## Cómo funciona
 
@@ -130,7 +130,7 @@ Para leer algunas apps, vimaction les activa `AXManualAccessibility`, que las ap
 Todo se queda en tu Mac. La app no usa la red.
 
 - Las capturas de pantalla se procesan en memoria y no se guardan.
-- Para que un elemento conserve su etiqueta, la app guarda en sus preferencias el identificador de la app, el tipo y el texto (o la posición) de los elementos en los que has hecho clic, y la etiqueta usada. Para borrarlo: `defaults delete io.github.deghim.vimaction`.
+- Para que un elemento conserve su etiqueta, la app guarda en sus preferencias el identificador de la app, el tipo y el texto (o la posición) de los elementos en los que has hecho clic, y la etiqueta usada. Para borrarlo, sal primero de vimaction y después ejecuta `defaults delete io.github.deghim.vimaction`.
 - El archivo de configuración solo contiene los tres campos de arriba.
 
 ## Problemas frecuentes
